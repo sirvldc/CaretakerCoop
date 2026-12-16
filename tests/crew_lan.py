@@ -1,0 +1,135 @@
+"""Exercise four independent Lua VMs and release bridges, then promote seat 3."""
+
+import os, secrets, socket, subprocess, sys, tempfile, time
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / ".local/python")]
+from lupa.lua54 import LuaRuntime
+import launcher as app
+
+binary = Path(sys.argv[1] if len(sys.argv) > 1 else app.BRIDGE).resolve()
+world = secrets.token_hex(8)
+fixture = (ROOT / "tests/gameplay.lua").read_text(encoding="utf-8-sig")
+processes = {}
+players = {}
+
+
+def stop():
+    for proc, io in processes.values():
+        (io / "stop").touch()
+    for proc, io in processes.values():
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            proc.wait()
+            raise
+    processes.clear()
+    players.clear()
+
+
+def wait(check):
+    end = time.monotonic() + 12
+    while time.monotonic() < end:
+        assert all(p.poll() is None for p, d in processes.values())
+        for vm in players.values():
+            vm.pull()
+        if check():
+            return
+        time.sleep(0.015)
+    raise AssertionError(
+        (check.__code__.co_firstlineno, [v.snapshot() for v in players.values()])
+    )
+
+
+def launch(source):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        addr = "127.0.0.1:" + str(s.getsockname()[1])
+    key = secrets.token_hex(32)
+    for i in range(1, 5):
+        folder, io = app.prepare(root, i, world, source if i == 1 else None)
+        proc = subprocess.Popen(
+            [binary, str(i), addr, io, folder],
+            env={**os.environ, "CC_KEY": key},
+            stdout=subprocess.DEVNULL,
+        )
+        processes[i] = (proc, io)
+        wait(lambda: (io / "ready").exists())
+        assert (
+            folder / "Saved/SaveGames/CC_World.sav"
+        ).read_bytes() == source.read_bytes()
+        vm = LuaRuntime()
+        vm.globals().seat = i
+        vm.globals().profile = folder.name
+        vm.globals().scripts = (ROOT / "mod/Scripts").as_posix()
+        vm.execute("package.path=scripts..'/?.lua'; package.loaded.UEHelpers={}")
+        vm.execute(fixture)
+        players[i] = vm.globals()
+    for i, v in players.items():
+        v.emit("pos", i * 10, 1, 2, 10, "boat1")
+    wait(lambda: all(v.snapshot()[0] == 3 for v in players.values()))
+
+
+def run():
+    src = root / "seed.sav"
+    src.write_bytes(bytes.fromhex("c1832a9e") + secrets.token_bytes(2000))
+    launch(src)
+    players[2].emit("boxd", "22", "/Game/I.I=-3")
+    players[4].emit("boxd", "22", "/Game/I.I=1")
+    wait(lambda: all(v.snapshot()[1] == 8 for v in players.values()))
+    players[3].emit("fabq", "22", "/Game/I.I", 2)
+    players[4].emit("mstate", "i22", 2)
+    players[2].emit("bclaim", "boat1")
+    wait(
+        lambda: all(
+            (i == 3 or v.snapshot()[2] == 2)
+            and (i == 4 or v.snapshot()[3] == 2)
+            and (i == 2 or v.snapshot()[4] == 2)
+            for i, v in players.items()
+        )
+    )
+    assert all(v.snapshot()[1] == 8 for v in players.values())
+    players[3].emit("fabx", "22", "all", 0)
+    wait(lambda: all(v.snapshot()[2] == 0 for v in players.values()))
+    check = (
+        root
+        / "CaretakerCoop"
+        / app.profile_name(world, 1)
+        / "Saved/SaveGames/CC_Checkpoint.sav"
+    )
+    data = bytes.fromhex("c1832a9e") + secrets.token_bytes(205000)
+    check.write_bytes(data)
+    wait(
+        lambda: all(
+            (processes[i][1] / "migration.sav").read_bytes() == data
+            for i in range(2, 5)
+        )
+    )
+    origin = processes[3][1]
+    (origin / ("inv_" + origin.name + ".txt")).write_text("seat3")
+    time.sleep(0.35)
+    app.persist(root / "CaretakerCoop" / origin.name, origin)
+    stop()
+    source = app.latest("crew_*_3/Crew/migration.sav")
+    assert source.read_bytes() == data
+    launch(source)
+    assert (processes[1][1] / "handover.txt").read_text() == "seat3"
+    print(
+        "PASS four Lua VMs, 12 directions, concurrent container edits, fabricator, power, boat claim and checkpoint promotion"
+    )
+
+
+(ROOT / ".local").mkdir(exist_ok=True)
+with tempfile.TemporaryDirectory(dir=ROOT / ".local") as temp:
+    root = Path(temp).resolve()
+    old = os.getcwd()
+    os.chdir(root)
+    try:
+        with patch.multiple(app, PROFILES=root / "CaretakerCoop", DATA=root):
+            run()
+    finally:
+        os.chdir(old)
+        stop()

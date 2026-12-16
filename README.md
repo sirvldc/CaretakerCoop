@@ -1,0 +1,41 @@
+# CaretakerCoop 0.2.0
+
+[**Download the Windows launcher**](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.2.0/CaretakerCoop-Windows-x64.exe) · [Release files and checksums](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.2.0) · [Report a bug](https://github.com/sirvldc/CaretakerCoop/issues)
+
+Play with up to three friends on a trusted LAN. The launcher includes the Rust networking bridge, Lua mod and UE4SS. No Python, Rust or separate mod loader installation is required. This is an unsigned experimental build. Keep your security protections enabled and use a disposable world.
+
+**Experimental four-seat LAN build for The Last Caretaker on Windows x64.** This unofficial mod targets Steam app 1783560, build 27024100, game 0.11.0.655540, Unreal Engine 5.8.2. The launcher checks the Steam build before installation. Read [the test record](TESTING.md) before trusting a world to this build. A full multi-PC playthrough is still outstanding.
+
+## Start a session
+
+1. Each player needs their own PC, Steam installation and copy of the game. Close Voyage. Everyone should download and run **CaretakerCoop-Windows-x64.exe** from the same release. If using the portable ZIP instead, extract the entire folder and run **CaretakerCoop.exe**. The separate hyphenated executable inside the ZIP is the networking process.
+2. On the host, select **Host → Select save…** and choose a disposable world `.sav` from the numeric Steam ID folder under `%LOCALAPPDATA%\Voyage\Saved\SaveGames`. Avoid Account files. The launcher copies the selected world into its own profile. The save limit is 32 MiB.
+3. Check the detected LAN IPv4 address and click **Install and host**. Use **Copy** to share the invitation privately. Assign each guest a different seat number from 2 through 4. The host is seat 1. If your PC has several interfaces, select the right address manually or use `0.0.0.0` for all interfaces and share the LAN address separately.
+4. Guests select **Join → Paste**, enter the host's LAN address if the field is still blank, select their assigned seat and click **Install and join**. The guest waits for a verified copy of the host world before starting Steam. Everyone should review the game's mod notice and leave the launcher running. The mod loads the co-op world automatically once the menu is available.
+5. Check the launcher for all expected seats. Stay close together in a loaded area for initial testing. If someone disconnects, pause interactions until everyone reconnects. Avoid simultaneous withdrawals from the same container while testing.
+
+Use a trusted private network with TCP 47836 reachable on the host. There is no matchmaking, relay or automatic firewall configuration. Keep the invitation private. Anyone with it can try to join an open seat and receive a copy of the host save, including its embedded metadata. The shared secret authenticates the group. Participants can change shared game state. Do not expose the port publicly or accept files from untrusted hosts.
+
+## Save, reconnect and change hosts
+
+- The host requests an initial checkpoint after about 30 seconds in the active session and another every 60 seconds. **F8** requests one sooner. Wait for the checkpoint time to advance and for guests to receive the new copy. Exit the game before closing the launcher. Guest times initially reflect the starting world.
+- For another session choose **Host → Resume latest**. Confirm that the world ID and timestamp match. Select a specific `CC_Checkpoint.sav` manually if needed. Send the new invitation and reuse each player's seat. Selecting a single-player save again creates a new co-op world ID.
+- The Rust bridge retries a broken connection. The same running bridges can replay missed events within a limit of 8,192 messages or 4 MiB per link. If recovery fails, exit and rejoin from the latest checkpoint. A restarted game can lose changes since that checkpoint.
+- Leave **Auto migration** enabled on every PC for automatic recovery. The host launcher shows a backup seat once a guest has received a world copy. If the host exits normally, the backup restarts Voyage as seat 1 and other participating guests reconnect to its LAN address. Follow the normal mod notice on each launch. The new host can copy the rotated invitation for late arrivals. TCP 47836 must be reachable on the backup PC as well.
+- After a host crash, the backup waits 35 seconds after detecting a disconnect. Followers check the new host's invitation key before restarting. A short interruption allows ordinary reconnection. There is a loading screen and the world rolls back to the last received checkpoint. Guest inventory may have a newer timestamp.
+- The backup should leave through the game with its launcher running so the host can pick a replacement. If the designated backup disappears unexpectedly for 15 seconds after link loss, the original bridge stops hosting to avoid two active hosts. A network partition can trigger this even when both games are open. Check the latest checkpoint before continuing. This is a single backup design, with no guarantee during simultaneous failures. If automatic recovery is unsuitable for the network, turn it off on all PCs before starting.
+- For **manual takeover**, stop the previous host and exit the old session on all PCs. One guest selects **Take over → Use latest copy**, checks the world and time, then hosts with a new invitation. Other players join the new address. The promoted guest moves to seat 1. The previous host can take the vacant guest seat. Keep the local profile files for inventory recovery.
+
+## Files and recovery
+
+**Open profiles** opens `%LOCALAPPDATA%\CaretakerCoop`. Each `crew_<world>_<seat>` folder contains the isolated `Saved\SaveGames\CC_World.sav`, the host's `CC_Checkpoint.sav` when available, `bridge.log`, a `Crew` folder for local player data and received checkpoints, and `History` copies of prior session files. Keep this folder backed up. Inventory and world files are saved separately and may represent different moments. History and backups accumulate on disk.
+
+The installer backs up the Win64 files, save folders and configuration under `Backups` before adding UE4SS to a clean installation. It refuses incompatible loader layouts. The installer uses the pinned official UE4SS archive bundled with this release. The mod checks the isolated save directory before activating. A normal Steam launch still loads UE4SS while it is installed.
+
+**Remove loader** with Voyage and the bridge closed archives the recognized `dwmapi.dll` and `ue4ss` directory under `Voyage\Binaries\CaretakerCoop-archive-…`. Existing co-op profiles stay in place. Use this before updating the game or switching to a different mod setup. If detection reports an incompatible layout, preserve it and check which mods are installed.
+
+For diagnostics check `bridge.log` in the profile and `Voyage\Binaries\Win64\ue4ss\UE4SS.log` in the Steam installation. If the launcher waits for the world, check the game for a prompt. If it waits for the network, check the address, invitation, free seat and build. Never post saves, invitation codes or unredacted logs publicly.
+
+## Development
+
+The Lua scripts use UE4SS reflection. The Rust bridge exchanges ordered events over TCP with Noise NNpsk0, a 256-bit invitation key, versioned handshake and SHA-256 checkpoint verification. `events.txt` lists network message names. `src/main.rs` enforces destination rules for inventory transfers and selected host-owned events. The launcher is Python with Tk. See [testing and builds](TESTING.md), [credits and licenses](THIRD_PARTY.md) and [GPLv3](LICENSE).

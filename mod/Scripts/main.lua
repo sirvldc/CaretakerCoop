@@ -1,0 +1,67 @@
+local U = require("UEHelpers")
+local system = U.GetKismetSystemLibrary()
+local cmd = system:GetCommandLine():ToString()
+local function log(fmt,...) print("[CaretakerCoop] "..string.format(fmt,...).."\n") end
+local profile = cmd:match("%-ccProfile=([%w_]+)")
+if not profile then log("Inactive in standard launch") return end
+local role = cmd:match("%-ccRole=(%a+)")
+local probe = cmd:find("-ccProbe",1,true)
+local t, travel, seen, world, session = 0,false,false,nil,nil
+local function tick()
+    t=t+1
+    if not seen then
+        local saved = system:GetProjectSavedDirectory():ToString():gsub("\\","/")
+        if not saved:lower():find("/caretakercoop/"..profile:lower().."/saved/",1,true) then
+            log("Refusing non-isolated directory %s",saved)
+            return true
+        end
+        log("engine %s, saved %s",system:GetEngineVersion():ToString(),saved)
+        seen=true
+        local lib=StaticFindObject("/Script/Voyage.Default__VoyageBlueprintLibrary")
+        local v=lib:GameGameVersion()
+        log("game %d.%d.%d.%d",v.MajorVersion,v.MinorVersion,v.PatchVersion,lib:GetBuildNumber())
+    end
+    local pc=U.GetPlayerController()
+    if not pc or not pc:IsValid() then return end
+    local level=U.GetGameplayStatics():GetCurrentLevelName(pc,true):ToString()
+    if t%600==0 then log("level %s, tick %d",level,t) end
+    if level=="Empty" and t>=100 and not travel then
+        travel=true
+        local slot="CC_World"
+        local save=U.GetGameplayStatics():LoadGameFromSlot(slot,0)
+        if not save or not save:IsValid() then log("No CC_World save") return true end
+        local ok=U.GetGameInstance():TravelToWorldWithSaveGame("VoyageWorld2",save,slot,{InternalId=0})
+        log("travel requested %s",tostring(ok))
+    end
+    if level~="VoyageWorld2" then
+        if world then log("Session ended") return true end
+        return
+    end
+    local pawn=pc.Pawn
+    if not pawn or not pawn:IsValid() then return end
+    world=world or os.clock()
+    if os.clock()-world<8 then return end
+    if probe then
+        log("pawn %s",pawn:GetFullName())
+        local p=pawn:K2_GetActorLocation()
+        log("location %.1f %.1f %.1f",p.X,p.Y,p.Z)
+        DumpAllObjects()
+        GenerateSDK()
+        log("World diagnostics complete")
+        return true
+    end
+    if not session then
+        session=require("session")
+        session.start(profile,role,log)
+    end
+    session.tick()
+end
+local errors,done=0,false
+LoopInGameThreadWithDelay(50,function()
+    if done then return end
+    local ok,result=pcall(tick)
+    if ok then done=result==true return end
+    errors=errors+1
+    if errors<=8 or errors%200==0 then log("error %s",tostring(result)) end
+end)
+

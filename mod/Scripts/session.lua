@@ -51,6 +51,7 @@ local function run(name,fn,...)
     end
 end
 local function dispatch(id,m)
+    if m[1]=="ready" then world.swarms.catchup(id) end
     if m[1]=="joined" then
         log("joined slot %d",id)
         world.props.catchup(id)
@@ -136,7 +137,7 @@ function S.start(profile,role,printer)
     end
     w.boat.addFrame(function() run("crew frame",crew.frame) end)
     if host then
-        RegisterKeyBind(Key.F8,function() nextSave=0 end)
+        require("lifetime").key(Key.F8,function() nextSave=0 end)
     end
     log("session active %s slot %d",role,slot)
 end
@@ -151,7 +152,7 @@ local function save()
     end
 end
 function S.fast()
-    if quitting then return end
+    if quitting or recovery.dead then return end
     net.read(receive,log)
     run("movement",crew.fast)
     net.flush()
@@ -177,6 +178,8 @@ function S.tick()
     end
     local w=world
     run("recovery",recovery.tick)
+    require("lifetime").paused=recovery.dead
+    if recovery.dead then return end
     run("players",crew.tick)
     run("inventory",inv.tick,now())
     run("doors",w.doors.flush)

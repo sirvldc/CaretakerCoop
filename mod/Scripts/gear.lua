@@ -94,10 +94,15 @@ local function weaponEntries(pawn, out)
     local attached = {}
     pawn:GetAttachedActors(attached, true, true)
     weaponPaths = {}
+    M.light=false
     for _, x in ipairs(attached) do
         pcall(function()
             local a = x.get and x:get() or x
-            if not a:IsValid() or a.bHidden then return end
+            if not a:IsValid() then return end
+            if a:GetClass():GetFName():ToString():lower():find("headlight",1,true) then
+                if a.bLightEnabled then M.light=true end
+            end
+            if a.bHidden then return end
             -- Only cables themselves: a stowed cable reel is shown like any crate.
             local cable = cableCls and cableCls:IsValid() and a:IsA(cableCls)
             local socket = anchorSocket(a, body)
@@ -250,6 +255,10 @@ function M.tick()
     if now()-lastPoll<POLL_SECONDS then return end
     lastPoll=now()
     local list=ownList()
+    if M.lastLight~=M.light then
+        M.lastLight=M.light
+        log("equipment: local torch %s",tostring(M.light))
+    end
     if list and (list~=sent or now()-lastSent>=KEEPALIVE) then
         if net.send("gear",list=="" and "-" or list) then sent,lastSent=list,now() end
     end

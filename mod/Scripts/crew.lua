@@ -44,6 +44,7 @@ function M.init(slot,printer,controller,containers,console)
     mine,log,pc,boxes=slot,printer,controller,containers
     anim.init(net,log)
     gear.init(net,log,pc,os.clock)
+    gear.body=function() return valid(body) and body or pc().Pawn end
     hud.init(log,pc)
     M.name=net.nickname or ("Caretaker "..slot)
     M.peers={}
@@ -83,6 +84,7 @@ function M.nearest(location,excluded)
 end
 local function remove(p)
     p.inv.reset()
+    p.beam,p.aim,p.beamError,p.lit=nil,nil,nil,nil
     p.anim.resetPawn()
     p.gear.reset()
     hud.remove(p)
@@ -124,6 +126,8 @@ function M.receive(id,m)
         for _,n in ipairs({q.x,q.y,q.z,q.yaw}) do if n~=n or math.abs(n)>1e8 then return true end end
         local stamp=tonumber(m[8])
         local flags=m[9] or ""
+        local pitch=tonumber(m[10]) or 0
+        p.aim=flags:find("T",1,true) and pitch==pitch and math.abs(pitch)<=90 and pitch or nil
         q.water=flags:find("W",1,true)~=nil
         q.ladder=flags:find("L",1,true)~=nil
         q.paused=flags:find("P",1,true)~=nil
@@ -178,6 +182,37 @@ function M.smooth(p,q,t)
     p.shown=out
     return out
 end
+-- A real, non-shadowing spot light per remote helmet. A peer can only
+-- toggle its own beam and supply an aim angle, never arbitrary light settings.
+function M.light(p,loc,yaw)
+    local c=p.beam
+    if p.aim==nil then
+        if valid(c) then c:SetVisibility(false,false) end
+        p.lit=false
+        return
+    end
+    if not valid(c) then
+        local cls=StaticFindObject("/Script/Engine.SpotLightComponent")
+        if not valid(cls) then return end
+        c=p.actor:AddComponentByClass(cls,true,{Translation=loc,Rotation={X=0,Y=0,Z=0,W=1},
+            Scale3D={X=1,Y=1,Z=1}},false)
+        if not valid(c) then return end
+        p.beam=c
+        c:SetCastShadows(false)
+        c:SetAttenuationRadius(2400)
+        c:SetInnerConeAngle(13)
+        c:SetOuterConeAngle(28)
+        c:SetIntensity(6000)
+    end
+    local angle=math.rad(yaw)
+    local origin={X=loc.X+25*math.cos(angle),Y=loc.Y+25*math.sin(angle),Z=loc.Z+65}
+    c:K2_SetWorldLocationAndRotation(origin,Rot(p.aim,yaw,0),false,{},true)
+    if not p.lit then
+        c:SetVisibility(true,false)
+        p.lit=true
+        log("torch: seat %d visible=%s intensity=%.0f",p.id,tostring(c:IsVisible()),c.Intensity)
+    end
+end
 local function place(p,t)
     local delay=math.min(.112,.052+(p.jitter or 0)*.00075)
     p.playhead=math.max(p.playhead or -math.huge,t-(p.offset or 0)-delay)
@@ -192,6 +227,10 @@ local function place(p,t)
         rot=mathlib:ComposeRotators(rot,a:K2_GetActorRotation())
     end
     boat.moveActor(p.actor,loc,rot)
+    if p.aim or p.lit then
+        local ok,err=pcall(M.light,p,loc,rot.Yaw)
+        if not ok and not p.beamError then log("torch error %s",tostring(err)) p.beamError=true end
+    end
     if p.ladder~=q.ladder or t-(p.visibilityAt or -100)>1 then
         p.visibilityAt=t
         p.actor:SetActorHiddenInGame(false)
@@ -262,7 +301,7 @@ local function send()
     if M.paused then
         M.followPaused()
         local s=lastPoseSent
-        if s then net.send("pos",s[1],s[2],s[3],s[4],s[5],string.format("%.3f",t),s[6].."P") end
+        if s then net.send("pos",s[1],s[2],s[3],s[4],s[5],string.format("%.3f",t),s[6].."P",s[7]) end
         return
     end
     if not valid(a) then return end
@@ -296,9 +335,14 @@ local function send()
     end)
     if ok and key then deck,loc,r=key,rel,{Yaw=rot} end
     local s={string.format("%.1f",loc.X),string.format("%.1f",loc.Y),string.format("%.1f",loc.Z),string.format("%.2f",r.Yaw),deck,flags}
+    if gear.light then
+        local ok,pitch=pcall(function() return RotP(controller:GetControlRotation()) end)
+        s[6]=flags.."T"
+        s[7]=math.floor(math.max(-90,math.min(90,((ok and pitch or 0)+180)%360-180)))
+    end
     passenger=deck~="" and a:GetAddress()==body:GetAddress() and body:GetAddress() or nil
     lastPoseSent=s
-    net.send("pos",s[1],s[2],s[3],s[4],s[5],string.format("%.3f",t),flags)
+    net.send("pos",s[1],s[2],s[3],s[4],s[5],string.format("%.3f",t),s[6],s[7])
     if body:IsA(StaticFindObject("/Script/Engine.Character")) then anim.send(body,os.clock()) end
 end
 local lastStats,serial,lastPose=-100,0,-100

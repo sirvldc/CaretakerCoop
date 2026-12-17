@@ -2,7 +2,7 @@
 -- Power: generic switches (levers that turn rooms and machines on and off) and
 -- cable connections. Switches are synced as on/off state with TurnON/TurnOFF.
 -- Cables are experimental: the sender watches every cable's connection state,
--- the receiver tries to reproduce it with TryEstablishConnection.
+-- the receiver matches both sockets before applying a connection.
 local M = {}
 local anim = require("anim")
 
@@ -176,7 +176,7 @@ local function tryHookSwitch()
     if not (fn and fn:IsValid()) then return end
     -- Post hooks never fire for blueprint functions in UE4SS 3.0.1; the state
     -- is read on the next tick instead, after the switch has changed.
-    local ok, err = pcall(RegisterHook, SWITCH_FN, function(ctx)
+    local ok, err = pcall(require("lifetime").hook, SWITCH_FN, function(ctx)
         pcall(onSwitch, ctx)
     end)
     switchHooked = true
@@ -227,7 +227,7 @@ local function handleSwitch(msg)
         end
         log("brytare %s satt %s (direkt %s)", key, on and "på" or "av", tostring(sw:IsOn()))
     end
-    ExecuteInGameThreadWithDelay(3000, function()
+    require("lifetime").delay(3000, function()
         local s = StaticFindObject(path)
         if not (s and s:IsValid()) then return end
         local isOn = s:IsOn()
@@ -257,7 +257,7 @@ end
 -- new cable or change in what its plugs are connected to is sent as
 -- cable|key|class|socketA|socketB. The other game summons a cable of that
 -- class if it has none with that key, maps the ids (props.alias), moves the
--- end spheres to the sockets and calls TryEstablishConnection.
+-- end spheres to the sockets before connecting them.
 
 local CABLE_POLL_SECONDS = .25
 local copies = {}           -- local save ids of cables summoned as copies
@@ -607,7 +607,7 @@ end
 local function hookSocketAct()
     if socketActHooked then return end
     socketActHooked = true
-    local ok, err = pcall(RegisterHook, SOCKET_ACT_FN, function(ctx, s, c)
+    local ok, err = pcall(require("lifetime").hook, SOCKET_ACT_FN, function(ctx, s, c)
         local okA, errA = pcall(onSocketAct, ctx, s, c)
         if not okA then log("uttagsläge-fel: %s", tostring(errA)) end
     end)
@@ -677,10 +677,14 @@ local function pollCables()
             local okK, key = pcall(keyOf, c)
             local okA, a, b = pcall(plugsOf, c)
             local changed=false
-            if okK and okA and not c.bMooringCable then
+            if okK and okA and key:sub(1,1)=="p" and not c.bMooringCable then
+                -- Level-mounted leads may have only a stable level path.
                 local okV,update=pcall(M.trackLine,c,key,a,b)
-                if okV then changed=update
-                elseif not M.traceError then log("cable sample: %s",tostring(update)) M.traceError=true end
+                if okV and (update or (not first and cableStates[key] and cableStates[key]~=a.."|"..b
+                    and (applyingCable[key] or 0)<=now())) then
+                    sendCable(key,c,a,b)
+                end
+                states[key]=a.."|"..b
             end
             if okA and a ~= "-" and b ~= "-" then
                 local okM, isMoor = pcall(function() return c.bMooringCable end)
@@ -743,7 +747,7 @@ local function pollCables()
                         -- Laid by us: sent as ours ("h"/"g" + id, props.markOwn).
                         local pcN = c:GetComponentByClass(StaticFindObject(PERSIST_CLASS))
                         local rawId = pcN and pcN:IsValid() and tostring(pcN.PersistentUniqueId)
-                        if rawId and not copies[rawId] then
+                        if rawId and not copies[rawId] and not c.bIntegratedCable then
                             props.markOwn(rawId)
                             local okK2, key2 = pcall(keyOf, c)
                             if okK2 and key2 ~= key then
@@ -771,6 +775,13 @@ local function pollCables()
                     end
                 elseif s then
                     settling[key] = nil
+                end
+                -- Ownership may have been assigned above. Use one wire ID for
+                -- both the physical lead and its hand/body preview.
+                if not c.bMooringCable then
+                    local okV,update=pcall(M.trackLine,c,key,a,b)
+                    if okV then changed=update
+                    elseif not M.traceError then log("cable sample: %s",tostring(update)) M.traceError=true end
                 end
                 local plugsChanged = not prev or prev:match("^(.*)|[^|]*$") ~= a .. "|" .. b
                 local pc = c:GetComponentByClass(StaticFindObject(PERSIST_CLASS))
@@ -835,28 +846,24 @@ local function findSocket(sockKey)
     end
 end
 
--- Both ends through the game's ConnectCable, as a player's plug-in is, and
--- saved so (meigrafd's fork, 0.3.32). TryEstablishConnection only finds
--- sockets near the ends and stays the fallback. True when the cable then sits
--- as wanted. Bench 2026-12-16 (kabelkoppla.lua): 5 of 5 plugged in, with and
--- without CableItem, no crash (the crash of 2026-12-06 did not come back).
-function M.plugBoth(cable, sockA, sockB)
-    if sockA == "-" or sockB == "-" then return false end
-    -- Mooring lines keep TryEstablishConnection: ConnectCable on the boat's
-    -- rolled-in lines crashed the host (bench 2026-12-16).
-    if cable.bMooringCable then return false end
-    -- The host keeps TryEstablishConnection too: ConnectCable on a host copy
-    -- crashed the host in play (report 20261216-161145, access violation
-    -- within a second of re-making a copy with both ends), as on the bench
-    -- 2026-12-06. Every ConnectCable crash so far has been in the host's game.
-    if isHost then return false end
+-- 27464364 removed ModulesConnectCable:TryEstablishConnection. Use the
+-- game's two-socket operation on established electrical leads. A newly
+-- summoned host copy or mooring line is unsafe for this API.
+function M.plugBoth(cable, sockA, sockB, original)
+    if sockA=="-" or sockB=="-" or sockA==sockB or cable.bMooringCable then return false end
+    if isHost and not original then return false end
     local a0, b0 = plugsOf(cable)
     if a0 == sockA and b0 == sockB then return true end
     local sa, sb = findSocket(sockA), findSocket(sockB)
     if not (sa and sb) then return false end
     local lib = StaticFindObject("/Script/Voyage.Default__VoyageMiscBlueprintFunctionLibrary")
     if not (lib and lib:IsValid()) then return false end
-    if not pcall(function() lib:ConnectCable(cable, sa, sb) end) then return false end
+    if sa:GetAddress()==sb:GetAddress() then return false end
+    for _,socket in ipairs({sa,sb}) do
+        local used=lib:GetCableFromSocket(socket)
+        if used and used:IsValid() and used:GetAddress()~=cable:GetAddress() then return false end
+    end
+    lib:ConnectCable(cable,sa,sb)
     if not cable:IsValid() then return false end
     local a, b = plugsOf(cable)
     return a == sockA and b == sockB
@@ -1227,7 +1234,7 @@ local function giveAway(cable, key)
         log("kabel %s: kvar efter urkoppling, StartCableReelIn -> %s", key, tostring(res))
     end
     if not itemPath then log("kabel %s: hittar inte kabelns föremål, stannar här", key) return end
-    ExecuteInGameThreadWithDelay(3000, function()
+    require("lifetime").delay(3000, function()
         local it = StaticFindObject(itemPath)
         local after = counts(it)
         log("kabel %s: före %s | efter %s", key, describe(before), describe(after))
@@ -1284,6 +1291,13 @@ local looseInfo = {}         -- key -> { held, pos } for the sender's loose end
 local retries = {}           -- key -> { n, at, path, args }: copies not yet plugged in as sent
 local RETRY_COUNT, RETRY_SECONDS = 3, 1.5
 
+M.mounts={}
+function M.keepMount(cable,hereA,hereB,a,b)
+    if cable.bMooringCable then return false end
+    if cable.bIntegratedCable then return true end
+    if className(cable)~="BP_ModuleCable_Electric_C" then return false end
+    return hereA~="-" and hereA==a or hereB~="-" and hereB==b
+end
 local function applyCable(cable, key, sockA, sockB, class, maxLen, len)
     applyingCable[key] = now() + 3
     local pc = cable:GetComponentByClass(StaticFindObject(PERSIST_CLASS))
@@ -1315,7 +1329,23 @@ local function applyCable(cable, key, sockA, sockB, class, maxLen, len)
     end
     -- Unplugging through the game (ReleaseSocketCable) reels the cable into
     -- this player's inventory, so it is never used here.
-    if (hereA ~= "-" and hereA ~= sockA) or (hereB ~= "-" and hereB ~= sockB) then
+    local mounted=M.keepMount(cable,hereA,hereB,sockA,sockB) or M.mounts[key]==pathOf(cable)
+    if mounted then M.mounts[key]=pathOf(cable) end
+    if mounted and (hereA~="-" and hereA~=sockA or hereB~="-" and hereB~=sockB) then
+        -- Never destroy or refund the generator's own cable. Release only
+        -- the changed connector, preserving the fixed end and its identity.
+        for i,conn in ipairs({cable.ConnectorMeshA,cable.ConnectorMeshB}) do
+            local here,want=i==1 and hereA or hereB,i==1 and sockA or sockB
+            if here~="-" and here~=want then
+                local socket=findSocket(here)
+                if socket and socket:IsValid() then socket:BreakConnection(nil) end
+                if not cable:IsValid() then return end
+            end
+        end
+        hereA,hereB=plugsOf(cable)
+        log("cable: preserved mounted lead %s",key)
+    end
+    if not mounted and ((hereA ~= "-" and hereA ~= sockA) or (hereB ~= "-" and hereB ~= sockB)) then
         -- A cable from the save is in both games and counts as ours. Unplugged at one end
         -- by the other player, it was taken for removed: reeled in and refunded here,
         -- and when they plugged it in again the late messages were ignored, so it never
@@ -1361,7 +1391,7 @@ local function applyCable(cable, key, sockA, sockB, class, maxLen, len)
     -- A copy already plugged in at one end hardly ever took its second end
     -- (logs 2026-11-15/16: 0 of 10), while a fresh copy given both ends at
     -- once did about half the time; so it is made again with both.
-    if copies[tostring(localId)] and sockA ~= "-" and sockB ~= "-" and (hereA == "-") ~= (hereB == "-") then
+    if not mounted and copies[tostring(localId)] and sockA ~= "-" and sockB ~= "-" and (hereA == "-") ~= (hereB == "-") then
         if localId and localId ~= 0 then props.suppressGone(tostring(localId)) end
         local cls = class or pathOf(cable:GetClass())
         cable:K2_DestroyActor()
@@ -1392,6 +1422,8 @@ local function applyCable(cable, key, sockA, sockB, class, maxLen, len)
             else
                 log("kabel %s: uttag %s saknas här", key, want)
             end
+        elseif want=="-" and mounted and hand then
+            sphere:K2_SetWorldLocation(hand,false,{},true)
         elseif want == "-" and (hand or (loose and loose.body)) then
             -- Out of reach while plugging in: at the hand it lay within 40 cm
             -- of the puppet's chest socket, the game found that socket for
@@ -1400,13 +1432,23 @@ local function applyCable(cable, key, sockA, sockB, class, maxLen, len)
             sphere:K2_SetWorldLocation({ X = safe.X, Y = safe.Y, Z = safe.Z + 200 }, false, {}, true)
         end
     end
+    if mounted and (sockA=="-" or sockB=="-") then
+        retries[key]=nil
+        if loose and loose.pos and not held then
+            local side=sockA=="-" and cable.SphereA or cable.SphereB
+            side:K2_SetWorldLocation(loose.pos,false,{},true)
+        end
+        return
+    end
     pcall(giveCableItem, cable)
     local okT, res
-    local okP, plugged = pcall(M.plugBoth, cable, sockA, sockB)
+    local original=mounted and not copies[tostring(localId)] and localId and localId~=0
+        and className(cable)=="BP_ModuleCable_Electric_C"
+    local okP, plugged = pcall(M.plugBoth, cable, sockA, sockB, original)
     if okP and plugged then
         okT, res = true, "ConnectCable"
     else
-        okT, res = pcall(function() return cable:TryEstablishConnection(40) end)
+        okT,res=false,okP and "pending sockets" or tostring(plugged)
     end
     if not cable:IsValid() then
         retries[key], follow[key] = nil, nil
@@ -1422,16 +1464,17 @@ local function applyCable(cable, key, sockA, sockB, class, maxLen, len)
     -- the copy then would not plug in at one end (2026-11-15). Joining the two
     -- sockets directly gives the same power link, with the cable only drawn.
     local linked = ""
-    if not (okT and res) and sockA ~= "-" and sockB ~= "-" then
+    local actualA,actualB=plugsOf(cable)
+    if (actualA~=sockA or actualB~=sockB) and sockA ~= "-" and sockB ~= "-" and not mounted and not cable.bMooringCable then
         local sa, sb = findSocket(sockA), findSocket(sockB)
         if sa and sb then
             local okE = pcall(function() sa:EstablishConnection(sb, 1) end)
             linked = okE and string.format(", uttagen ihopkopplade direkt: %s", tostring(sa:IsSocketConnected())) or ", direktkoppling misslyckades"
         end
     end
-    log("kabel %s: ska vara %s|%s, TryEstablishConnection %s, nu %s%s", key, sockA, sockB,
+    log("kabel %s: ska vara %s|%s, connection %s, nu %s%s", key, sockA, sockB,
         tostring(res), stateOf(cable), linked)
-    -- TryEstablishConnection often misses on the first try; a few more tries.
+    -- A streamed-in socket may become available on a later pass.
     local nowA, nowB = plugsOf(cable)
     local r = retries[key]
     if nowA == sockA and nowB == sockB then
@@ -1697,7 +1740,10 @@ local function handleCable(msg)
             pos = x and y and z and { X = x, Y = y, Z = z } or nil }
         if not looseInfo[key].held and not looseInfo[key].pos then looseInfo[key].held = true end
     end
-    if (givenAway[key] or 0) > now() then return end
+    if (givenAway[key] or 0) > now() then
+        if sockA=="-" or sockB=="-" then return end
+        givenAway[key]=nil
+    end
     if blockedForGuest(key, sockA) or blockedForGuest(key, sockB) then dropForGuest(key) return end
     -- An end in something the other just built (a cable extender laid on land) comes a
     -- second before the build: the copy was made with one end, made again when the
@@ -1713,7 +1759,15 @@ local function handleCable(msg)
     end
     missingSince[key] = nil
     local cable = resolve(key)
-    if cable then deferred[key] = nil applyCable(cable, key, sockA, sockB, class, maxLen, len) return end
+    if cable then
+        if not cable:IsA(StaticFindObject("/Script/Voyage.ModulesConnectCable")) then
+            log("cable: rejected unrelated actor for %s",key)
+            return
+        end
+        deferred[key]=nil
+        applyCable(cable,key,sockA,sockB,class,maxLen,len)
+        return
+    end
     if key:sub(1, 1) ~= "i" then log("kabel %s finns inte här", key) return end
     if sockA == "-" and sockB == "-" then return end
     -- Right after loading, the cable may be in a part of the world that has not
@@ -1801,7 +1855,8 @@ local function sendSnapshot()
     for _, c in ipairs(allCables()) do
         local okK, key = pcall(keyOf, c)
         local okA, a, b = pcall(plugsOf, c)
-        if okK and okA and key:sub(1, 1) == "i" then
+        if okK and okA and (key:sub(1, 1) == "i"
+            or (key:find("_UAID_",1,true) and not c.bMooringCable and (a~="-" or b~="-"))) then
             sendCable(key, c, a, b)
             sendDir(c, key, a, b)
             cablesSent = cablesSent + 1
@@ -1876,6 +1931,7 @@ function M.init(netModule, logFn, localPCFn, nowFn, propsModule, consoleFn, host
         goneEarly["i" .. id] = now()
     end
     isHost = hostRole
+    require("generator").init(M,net,log,now,isHost)
     console = consoleFn
 end
 
@@ -2260,7 +2316,7 @@ local function applyShape(key, pts)
         shapeLogged[key] = true
         log("kabel %s: byggd efter den andras form (%d punkter), nu %s", key, #pts, stateOf(c))
     end
-    ExecuteInGameThreadWithDelay(math.floor(SHAPE_CHECK * 1000), function()
+    require("lifetime").delay(math.floor(SHAPE_CHECK * 1000), function()
         pcall(function()
             local c2 = StaticFindObject(path)
             if not (c2 and c2:IsValid()) then return end
@@ -2486,12 +2542,12 @@ function M.lineMessage(m)
     if not key or #key>512 or not net.sender then return end
     local id=net.sender.."|"..key
     if state=="end" then M.clearLine(id) return end
-    if state~="ground" and M.outLines[key] and M.outLines[key].state=="ground" then M.outLines[key]=nil end
     if not ({backA=true,backB=true,handA=true,handB=true,ground=true})[state] then return end
     for i=6,11 do
         local v=tonumber(m[i])
         if not v or v~=v or math.abs(v)>1e8 then return end
     end
+    if state~="ground" and M.outLines[key] and M.outLines[key].state=="ground" then M.outLines[key]=nil end
     if not M.lines[id] then
         local count=0
         for _,v in pairs(M.lines) do if v.sender==net.sender then count=count+1 end end
@@ -2527,13 +2583,25 @@ function M.drawLine(row)
     if d>10000 then return end
     -- Physical connections take precedence. Preview components have no
     -- inventory, world persistence or authority to plug anything in.
-    if not row.checked or now()-row.checked>.6 then
+    if row.state=="ground" and (not row.checked or now()-row.checked>.6) then
         row.checked=now()
         local real=resolve(row.key)
-        row.real=real and real:IsValid() and real:IsA(StaticFindObject("/Script/Voyage.ModulesConnectCable"))
+        row.real=false
+        if real and real:IsValid() and real:IsA(StaticFindObject("/Script/Voyage.ModulesConnectCable")) then
+            -- An actor can exist but still be reeled in at the battery.
+            -- Suppress the visual only if both physical ends are there.
+            local function near(sphere,want)
+                local l=sphere:K2_GetComponentLocation()
+                return (l.X-want.X)^2+(l.Y-want.Y)^2+(l.Z-want.Z)^2<35^2
+            end
+            local ok,match=pcall(function()
+                return not real.bHidden and real.Cable:IsVisible() and near(real.SphereA,a) and near(real.SphereB,b)
+            end)
+            row.real=ok and match
+        end
     end
     local c=row.comp
-    if row.real then
+    if row.real and row.state=="ground" then
         if c and c:IsValid() then c:K2_DestroyComponent(c) row.comp=nil end
         return
     end
@@ -2545,11 +2613,13 @@ function M.drawLine(row)
         row.comp=c
         c:SetCollisionEnabled(0)
         c.bEnableCollision=false
-        c.CableWidth=3.5
+        c.CableWidth=4.5
+        c:SetVisibility(true,false)
+        c:SetHiddenInGame(false,false)
         c.bAttachStart,c.bAttachEnd=true,true
         log("visual cable for seat %d",row.sender)
     end
-    c:K2_SetWorldLocation(a,false,{},true)
+    c:K2_SetWorldLocationAndRotation(a,Rot(0,0,0),false,{},true)
     c.EndLocation={X=b.X-a.X,Y=b.Y-a.Y,Z=b.Z-a.Z}
     c.CableLength=math.max(15,d*1.04)
 end
@@ -2593,6 +2663,7 @@ function M.tick()
         if not okS then log("brytar-fel: %s", tostring(errS)) end
     end
     if now() - worldSince < 3 then return end
+    require("generator").tick()
     local due = {}
     for key, l in pairs(limited) do
         if now() >= l.at then due[#due + 1] = { key = key, msg = l.msg, quiet = l.quiet } end
@@ -2664,6 +2735,7 @@ function M.cablesNear(loc, radius)
 end
 
 function M.handle(msg)
+    if msg[1]=="glink" then require("generator").handle(msg) return true end
     if msg[1]=="cline" then M.lineMessage(msg) return true end
     if msg[1] == "switch" then handleSwitch(msg) return true end
     if msg[1] == "cflow" then pcall(FLOW.receive, msg) return true end
@@ -2712,6 +2784,7 @@ end
 -- A new world in the same game run: the first cable scan must be a fresh
 -- baseline, or every cable of the new world looked changed and was sent.
 function M.reset()
+    M.mounts,M.lines,M.outLines={},{},{}
     for id in pairs(M.lines) do M.clearLine(id) end
     M.outLines={}
     quietSwitch, switchQueue, copies, applyingCable, pendingCables = {}, {}, {}, {}, {}

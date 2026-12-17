@@ -635,10 +635,10 @@ end
 local function arm()
     if hooked then return end
     hooked = true
-    local ok, err = pcall(RegisterBeginPlayPostHook, function(ctx) pcall(onBeginPlay, ctx) end)
+    local ok, err = pcall(require("lifetime").begin, function(ctx) pcall(onBeginPlay, ctx) end)
     armed = ok
     log("släppsynk: %s", ok and "ok" or tostring(err))
-    local okW, errW = pcall(RegisterHook, DESTROY_FN, function(ctx)
+    local okW, errW = pcall(require("lifetime").hook, DESTROY_FN, function(ctx)
         local okP, errP = pcall(pickUpInstead, ctx)
         if not okP then log("vapenupplockning: %s", tostring(errP)) end
     end)

@@ -28,6 +28,7 @@ fn routed(src: u8, dst: u8, line: &str) -> bool {
     }
     match line.split('|').next().unwrap_or_default() {
         "ping" | "pong" => dst != 0,
+        "glink" => src == 1 || dst == 1,
         "boxshort" => src == 1 && dst != 0,
         "pinv" | "pinvd" | "give" | "needmat" | "givemat" => dst != 0,
         "boxq" | "boxd" | "chargeback" | "npcdone" | "npchit" | "swg" | "swk" | "swe" => dst == 1,
@@ -551,6 +552,10 @@ mod tests {
             assert!(!routed(2, 0, &line));
             assert!(!routed(2, 3, &line));
         }
+        assert!(routed(2, 1, "glink|1|socket|-|prior"));
+        assert!(routed(1, 0, "glink|1|socket|-"));
+        assert!(!routed(2, 0, "glink|1|socket|-"));
+        assert!(!routed(2, 3, "glink|1|socket|-"));
         assert!(routed(2, 1, "swk|1|243|19"));
         assert!(!routed(2, 0, "swk|1|243|19"));
         assert!(!routed(2, 3, "swk|1|243|19"));

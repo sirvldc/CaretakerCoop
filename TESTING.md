@@ -24,6 +24,17 @@ Place the distribution's `ue.zip` next to `launcher.py` for offline loader tests
 
 The ordinary build is for developers. See [EPIC.md](EPIC.md) for the distribution build and opt-in online commands.
 
+## Storms, backup reloads and electrical links in 0.4.8 on 2026-12-17
+
+Steam build 27464364, UE 5.8.2. These checks used one real Steam game at a time with a scripted peer on this PC. Temporary probes ran on disposable copies with separate profiles. The probes and save files are excluded from the release.
+
+- Triggered death in a copied guest world, selected **Continue From Last Backup** and observed the old world suspend at 16:11:17. The new session resumed on seat 2 at 16:11:28. Peer position and headlamp updates resumed. One successful reload cannot rule out every UE4SS crash.
+- Sent a guest 32 seconds of oscillating heave, pitch and roll, including four isolated position errors of 27.67 to 46.10 metres. The largest logged correction was 3.51 cm and the largest angular step was 0.367 degrees. The passenger stayed on deck. Natural storms and sustained host divergence still need two players.
+- Toggled a real equipped headlight and observed the outgoing flag. A guest created a visible spotlight for seat 1 with intensity 6000. This verifies the component and the protocol, not the perceived brightness from another PC.
+- Sent guest unplug, hold and reconnect messages to a Steam host for existing battery, solar and boat recycler leads. Sampled the native actors and confirmed that the same sockets reconnected. The host created the remote held lead visual.
+- A guest request disconnected a mounted turbine output from its extender for seven seconds and then reconnected it. The host confirmed both socket states. A visible replacement had both ends attached and tracked the socket through changes of deck height. The straight replacement is a visual aid. It does not reconstruct the original clamps, guarantee resource accounting or verify battery charging across a save and reload.
+- Run `python tests/test_project.py` for the callback, storm, cable and generator regressions, including stale disconnects and occupied destinations. Use `cargo test --locked` to check that guests cannot send generator changes directly to other guests.
+
 ## Enemy deaths and deck passengers in 0.4.7 on 2026-12-17
 
 Steam build 27464364. Both opt-in tests below require a local test1 co-op checkpoint, current scripts and a closed game. Each starts one real Steam game on a copy with two loopback bridges. The other player is scripted. Use the same test checkpoint layout to reproduce the coordinates and target species. Close the test game after the checks to run the final assertions.

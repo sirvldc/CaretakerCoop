@@ -179,50 +179,66 @@ def move_loader(src, dst):
 
 
 UPGRADES = {
+    "recovery.lua": {
+        "32b10b9ff0e31e51261e9af76d18ae98be9d7730aac01b019dd8ea59a3d50bf9",
+    },
+    "machines.lua": {
+        "d52bb9273bdcc6571c2af660d630cc012fe6c31f64947e652f7dc852db9e45f4",
+    },
     "swarms.lua": {
+        "2d07358c501f7752c1262f2038eccd0ce47044678baacda639df2a6455ca1ae0",
         "f82ef1bfea97cb78a8957c36efb4d052cb244d51fe569d06e6455436d6a3716d",
     },
     "ocean.lua": {
         "c8e1ed86eb4908b3bb2cebd0799abddf34e97ee69735ca6e625f126d4c527b38",
     },
     "npc.lua": {
+        "96fa8654de953172407c2a97787c8656635297800bb281cad1822da5fa278b36",
         "5c86623ba24c4e099aef052b779b20fb53e387886ae6d6fdb87f84298af3c1dc",
     },
     "interact.lua": {
         "6b8d317fc8107cbb4930ed66b4e856a770c9c2696b03c181520f2a74a8b20b17",
     },
     "hud.lua": {
+        "5b2a4ccab4cf50d774b47850498f2b627fc4aeec61ef346280bce1172c022537",
         "edc5cac1901b20ce7e9afcf1df3f55651068ff88acfca4af52561bd6548ee7fa",
         "46387945dbf86fb6107ce07daff9ab015b1e1831f3de292d4ce066a9a58ef560",
     },
     "gear.lua": {
+        "0e8deba770be1dbb210a1d7e4013a72e7397c5b99176e5792ae16387dc14d083",
         "d829f9ef0c25f01a95d57e9eed69dd8ab63f2a2cdec564bb99cbf4e5c8647b0f",
     },
     "drops.lua": {
+        "cb4be43f1a01830c4cf3d83f4e4508e7e452b4a89b51fdfd05e7912660eee0ec",
         "de93ddca6eafac5d425112ac3f4d07a30c1be731bdae578486f7d677fe5982ed",
         "31991154d53d490660f45f45743c4e44ee502f2295d3947c6be17e2e477e6a3f",
     },
     "anim.lua": {
+        "f6b715ab3f926cf400eccc04259f7fda9358017ac17a79e6d1d9db36e3a18be5",
         "a46edb89901ed73176e40879a1b603c33cbbd8f73b3e3f3ac15f6289cfee8970",
         "b179d4dc8e7afab3784eb756febb3b8e48ad5b2ab936e53e40d837ba7623d647",
     },
     "props.lua": {
+        "c890aaa5f78f1107c317e00d95234f582d8b4a0fc50d7ae826b850f9cbac0d21",
         "3bd9427c324a706676ec209fdc98622bf75e62da761803e234a652a5fe51c119",
         "13e96ecdcffd28e6cee556b2f3dd97376fea01d3eb7f6cff63fc23533cca6663",
         "6bfc2d2228bf16f8bacf5cef4c63a795a6a45d754e23640d1d8301d1765668e3",
         "68c86c0163f6a59e3afcd8ea0c245ac1ea4e96c834b3c77bd9148ab5a6e88c35",
     },
     "power.lua": {
+        "71c079cdbc65f1d8474324a6b0769d4d49ee955d0d90aadf95b18d4284f21f0c",
         "d5f6ce25d837ed97dd7451b9d46d3b42ab975dfc04cbb384c58123c6d9a9fc1c",
         "1c7636006ff8bd5c19b69959827b81ee628638eeddb2fc2d3c93f995114cf3d4",
         "aa29706fab539a6b086e5c3cab99132e290a79e8a863c746c9f103e1768106b6",
         "f3433b852946c8e7695717b56cdc11c288e66fbf13bb5dbbbb653122a78edc97",
     },
     "main.lua": {
+        "95be9532211d711bffcea5473d1418da750467e36e884ffa1fb7927bacb9724b",
         "54fd9759520249f32b3c862c9d7ef57b0ae233885bee05d74d1db777c4329aed",
         "1dca786c3d6325274e15a6bae3f07b20777e3bc8483d6782175fb38015a8cd8b",
     },
     "boat.lua": {
+        "f9f185a48e5783d1757b20c975c50b6bc0121cb9709274edf812da6d37b1d16a",
         "cd47a0e5f1d1beba32ace46aeec4f5b13598d00674e0c2d3c63c416e6e22cafb",
         "728c7bd8c7a5f16bd9b2a975778e062ef1c2f8a8f15d7c4fd79bf51dfe3d1eb2",
         "dd86ab69e7af2d64539e856cf33561c1d3063281a09fc324d6cd16e14400217e",
@@ -238,10 +254,12 @@ UPGRADES = {
         "a0a2b19b5120b75221ace26c2fdc0d3ee2e03c266dfb70c2bf835d50ac545085",
     },
     "build.lua": {
+        "03ab26e04e1e1ef87b2c35f1975e63352e3ad77c08c22042ea035093ea53630d",
         "5e620e67c2b652d27e8764cf31423917d88911c6fb2f8fafd836d6a7fce40b5a",
         "9c06528d55180158794d7c939e30109da271c3099367ef6f275f2a254a6b7adc",
     },
     "crew.lua": {
+        "67ac908e4c0a4a6fb30f0a239593651357a011dce636fe8b55fd12b0f3ece948",
         "a9362b12fb3079587ac87ae52c1fa669b897921e46bac559827bf6463cd2d4a6",
         "62fb17afadd5d3f7869412e9d2633fd3e51656d1a25a1cdb6b9539d2a25f9217",
         "a4e39c59971e916e27703cb2657fdc8dd487b906f2e99c1bf50f0009ed87d38d",
@@ -256,6 +274,7 @@ UPGRADES = {
         "1a8987567f272d4d4171ffcc01bd3bd9b7681ece225ed2fbb5b7fa4c6af7e109",
     },
     "session.lua": {
+        "88c957cdd0b1ab78b82e03c5f2065bce9378bd7ba1af1278a0f64a837ed361ad",
         "58d8a45530fcc00c14f3ac5401e9479fbc7fcfc4c1a3f94eff4badf30123df73",
         "222858be98ad3c29de5b5d90221434c7280acee6daa333c9c38ee9c6b99edc39",
         "9f837770f1cd4a6fdc3aed4ae86c372c044ae2cce61fe1723602cb08800c461c",
@@ -281,7 +300,7 @@ def install(binary):
             return
         for src in changed:
             old = scripts / src.name
-            if src.name in {"gear.lua","hud.lua","recovery.lua","interact.lua"} and not old.exists() and old.resolve()==old.absolute():
+            if src.name in {"gear.lua","hud.lua","recovery.lua","interact.lua","lifetime.lua","generator.lua"} and not old.exists() and old.resolve()==old.absolute():
                 continue
             if (
                 not old.is_file()

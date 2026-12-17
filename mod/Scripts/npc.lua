@@ -561,7 +561,7 @@ end
 local function hookDamage()
     if damageHooked then return end
     damageHooked = true
-    local ok, err = pcall(RegisterHook, DAMAGE_HOOK, function(_, damaged, damage)
+    local ok, err = pcall(require("lifetime").hook, DAMAGE_HOOK, function(_, damaged, damage)
         if dealing then return end
         pcall(function()
             local a = damaged:get()

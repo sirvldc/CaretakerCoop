@@ -1,0 +1,95 @@
+local function scenario(host,fixed)
+    package.loaded.generator=nil
+    local g=require("generator")
+    local t,sent=0,{}
+    local function send(...) sent[#sent+1]={...} end
+    local net={sender=host and 2 or 1,send=send,to=send}
+    local sockets={}
+    local function socket(n,cls)
+        local k="i-"..n.."#VoyageModuleSocketView"
+        local s={k=k}
+        function s:IsValid() return not self.unloaded end
+        function s:GetAddress() return n end
+        function s:GetOwner() return self end
+        function s:GetClass() return {GetFName=function() return {ToString=function() return cls end} end} end
+        function s:GetFName() return {ToString=function() return "VoyageModuleSocketView" end} end
+        function s:K2_GetComponentsByClass() return {self} end
+        function s:GetConnectedSocket() return self.other end
+        function s:IsSocketConnectedOrHasCable() return self.other~=nil end
+        function s:K2_GetComponentLocation() return {X=n,Y=0,Z=0} end
+        function s:IsValidConnection(b) return b~=self end
+        function s:BreakConnection() self.other.other=nil self.other=nil end
+        function s:EstablishConnection(b,d) assert(d==2) self.other=b b.other=self end
+        sockets[k]=s
+        return s
+    end
+    local a=socket(1,"BP_Module_WindTurbine_Small_C")
+    local b=socket(2,"BP_Cable_Extender_Socket_Electric_C")
+    local c=socket(3,"BP_Cable_Extender_Socket_Electric_C")
+    local lib={GetCableFromSocket=function(_,s) return s.lead end}
+    StaticFindObject=function() return lib end
+    FindAllOf=function() return {a} end
+    local p={keyOf=function(s) return s.k:match("^(.*)#") end,findSocket=function(k) return sockets[k] end}
+    local function tick() t=t+.3 g.tick() end
+    local function recv(want,rev,old) g.handle({"glink","1",a.k,want,rev,old}) end
+    g.init(p,net,function() end,function() return t end,host)
+    a:EstablishConnection(b,2)
+    if fixed then
+        local wire=socket(4,"BP_MountedCable_Electric_C")
+        wire.BuiltSections=1
+        function wire:Remove(who)
+            assert(who==nil)
+            a:BreakConnection()
+            a.MountedCable,b.MountedCable=nil,nil
+        end
+        a.MountedCable={Get=function() return wire end}
+        b.MountedCable=a.MountedCable
+    end
+    tick() tick()
+    if host then
+        assert(sent[1][3]==b.k)
+        recv("-",1,b.k)
+        assert(not a.other)
+        recv(b.k,2,"-")
+        assert(a.other==b)
+        recv("-",1,b.k)
+        assert(a.other==b,"stale unlink")
+        c.other=b
+        recv(c.k,3,b.k)
+        assert(a.other==b,"occupied destination")
+        a.lead=c
+        recv("-",3,b.k)
+        assert(a.other==b,"handheld lead")
+    else
+        recv(b.k,1)
+        tick()
+        if fixed then
+            a.MountedCable:Get():Remove(nil)
+            for i=1,12 do tick() end
+            assert(#sent==0,"fast unplug should preserve the original route")
+            a:EstablishConnection(b,2)
+            tick() tick()
+            assert(#sent==0,"rapid rebuild should not destroy the other wire")
+            return
+        end
+        a:BreakConnection()
+        b.unloaded=true
+        tick() tick()
+        assert(#sent==0)
+        b.unloaded=false
+        tick()
+        assert(#sent==1 and sent[1][1]==1 and sent[1][4]=="-" and sent[1][6]==b.k)
+        recv("-",2)
+        tick()
+        recv(b.k,3)
+        tick() tick()
+        assert(a.other==b)
+        recv("-",2)
+        tick() tick()
+        assert(a.other==b and #sent==1)
+    end
+end
+scenario(true)
+scenario(false)
+scenario(true,true)
+scenario(false,true)

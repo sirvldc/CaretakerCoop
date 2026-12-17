@@ -8,7 +8,7 @@ local function valid(x) return x and x:IsValid() end
 function M.init(printer,controller)
     layout,refreshAt=nil,-1
     log,pc,enabled,last=printer,controller,true,-100
-    if Key and Key.F7 then RegisterKeyBind(Key.F7,function() enabled=not enabled end) end
+    if Key and Key.F7 then require("lifetime").key(Key.F7,function() enabled=not enabled end) end
 end
 
 function M.remove(p)

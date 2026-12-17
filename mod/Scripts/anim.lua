@@ -191,7 +191,7 @@ end
 local function hookPawn()
     if hooked then return end
     hooked = true
-    local ok, err = pcall(RegisterHook, ABP_UPDATE, writeOverride, writeOverride)
+    local ok, err = pcall(require("lifetime").hook, ABP_UPDATE, writeOverride, writeOverride)
     if not ok then log("docka: kroken på animationsblueprinten gick inte: %s", tostring(err)) end
 end
 

@@ -7,7 +7,21 @@ if not profile then log("Inactive in standard launch") return end
 local role = cmd:match("%-ccRole=(%a+)")
 local probe = cmd:find("-ccProbe",1,true)
 local t, travel, seen, world, session = 0,false,false,nil,nil
+local life=require("lifetime")
+local map,loading,needsFresh
+local function leave()
+    if not session then return end
+    life.retire()
+    session,world,map,needsFresh=nil,nil,nil,true
+    log("world unloading, callbacks suspended")
+end
+if RegisterLoadMapPreHook and RegisterLoadMapPostHook then
+    RegisterLoadMapPreHook(function() loading=true leave() end)
+    RegisterLoadMapPostHook(function() loading=false end)
+    log("map transition guards armed")
+end
 local function tick()
+    if loading then return end
     t=t+1
     if not seen then
         local saved = system:GetProjectSavedDirectory():ToString():gsub("\\","/")
@@ -34,11 +48,14 @@ local function tick()
         log("travel requested %s",tostring(ok))
     end
     if level~="VoyageWorld2" then
-        if world then log("Session ended") return true end
+        if world then leave() world=nil end
         return
     end
     local pawn=pc.Pawn
     if not pawn or not pawn:IsValid() then return end
+    local current=pc:GetWorld():GetAddress()
+    if map and current~=map then leave() end
+    map=current
     world=world or os.clock()
     if os.clock()-world<8 then return end
     if probe then
@@ -51,6 +68,7 @@ local function tick()
         return true
     end
     if not session then
+        if needsFresh then life.fresh() needsFresh=nil end
         session=require("session")
         session.start(profile,role,log)
     end

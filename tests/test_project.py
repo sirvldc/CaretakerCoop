@@ -253,6 +253,12 @@ class Gameplay(unittest.TestCase):
     def test_cable_transitions(self):
         self.lua.execute((ROOT / "tests/cable_sync.lua").read_text())
 
+    def test_generator_links(self):
+        self.lua.execute((ROOT / "tests/generator.lua").read_text())
+
+    def test_storm_and_world_reload(self):
+        self.lua.execute((ROOT / "tests/storm.lua").read_text())
+
     def test_compass(self):
         self.lua.execute("""
             local b=require("hud").bearing

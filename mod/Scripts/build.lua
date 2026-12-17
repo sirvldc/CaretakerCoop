@@ -459,7 +459,7 @@ local function buildRemote(key, classPath, loc, rot, peerModuleId, itemPath, m)
     if not okB then log("bygge: fästa på båten: %s", tostring(onBoat)) end
     log("bygge: %s på båten: %s", placed, tostring(okB and onBoat))
     if okB and onBoat then placed = nil end
-    if placed then ExecuteInGameThreadWithDelay(500, function()
+    if placed then require("lifetime").delay(500, function()
         local m2 = StaticFindObject(placed)
         if m2 and m2:IsValid() then pcall(function() m2:SetActorEnableCollision(true) end) end
     end) end
@@ -477,12 +477,12 @@ local function buildRemote(key, classPath, loc, rot, peerModuleId, itemPath, m)
             log("bygge: modul %s byggd här som %s (id %s = deras %s) vid %.0f %.0f %.0f, skulle vara %.0f %.0f %.0f",
                 classPath, path, id, peerModuleId, v.X, v.Y, v.Z, loc.X, loc.Y, loc.Z)
         elseif tries < 20 then
-            ExecuteInGameThreadWithDelay(1000, pair)
+            require("lifetime").delay(1000, pair)
         else
             log("bygge: modul %s fick inget id", path)
         end
     end
-    ExecuteInGameThreadWithDelay(500, pair)
+    require("lifetime").delay(500, pair)
 end
 
 -- Own blueprints --------------------------------------------------------------
@@ -499,7 +499,7 @@ local hooked = false
 
 function M.arm()
     if hooked then return end
-    local ok, err = pcall(RegisterHook, SPAWN_HOOK, function(ctx, child)
+    local ok, err = pcall(require("lifetime").hook, SPAWN_HOOK, function(ctx, child)
         pcall(function()
             local fab, c = ctx:get(), child:get()
             if fab and fab:IsValid() and c and c:IsValid() then spawnedBy[pathOf(fab)] = pathOf(c) end

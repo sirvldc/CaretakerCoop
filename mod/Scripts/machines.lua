@@ -307,7 +307,7 @@ local function arm()
         local target = h[1]:find(":", 1, true) and h[1] or (FAB_CLASS .. ":" .. h[1])
         if not hookedNames[target] then
             -- A blueprint function can only be hooked once its class is loaded.
-            local ok, err = pcall(RegisterHook, target, function(...)
+            local ok, err = pcall(require("lifetime").hook, target, function(...)
                 local okH, errH = pcall(fn, ...)
                 if not okH then log("maskiner: krok %s: %s", target:match("[^:]+$"), tostring(errH)) end
             end)

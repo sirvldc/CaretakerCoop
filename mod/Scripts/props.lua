@@ -490,13 +490,13 @@ function M.arm()
     if not paused then live = true end
     if armed then return end
     armed = true
-    local ok, err = pcall(RegisterEndPlayPreHook, function(ctx, reason)
+    local ok, err = pcall(require("lifetime").finish, function(ctx, reason)
         if not live then return end
         local okCb, errCb = pcall(onEndPlay, ctx, reason)
         if not okCb then log("endplay-fel: %s", tostring(errCb)) end
     end)
     log("borttagningssynk: %s", ok and "ok" or tostring(err))
-    local okD, errD = pcall(RegisterHook, DETACH_HOOK, function(_, child, parent)
+    local okD, errD = pcall(require("lifetime").hook, DETACH_HOOK, function(_, child, parent)
         if not live then return end
         pcall(function()
             local c, p = child:get(), parent:get()
@@ -1284,7 +1284,7 @@ local function reweld(d, grabbedNow)
     -- PICKUP_GRACE was knocked loose, not picked up.
     if near then
         local rootPath, parentPath = root:GetFullName():match("%S+%s+(%S+)"), d.parent
-        ExecuteInGameThreadWithDelay(PICKUP_GRACE_MS, function()
+        require("lifetime").delay(PICKUP_GRACE_MS, function()
             pcall(function()
                 local r, pa2 = StaticFindObject(rootPath), StaticFindObject(parentPath)
                 if not (r and r:IsValid() and pa2 and pa2:IsValid()) then return end

@@ -35,3 +35,27 @@ sample("battery","-","ground")
 assert(not power.trackLine(c,"lead","battery","-") and #rows==3)
 sample("battery","station","end")
 assert(not power.outLines.lead)
+
+-- An electrical panel lead is a saved actor. Keep its identity while a
+-- battery or generator stays connected, including when a peer unplugs it.
+local function electric()
+    return {GetFName=function()return {ToString=function()return "BP_ModuleCable_Electric_C" end} end}
+end
+local lead={GetClass=electric}
+for _,mount in ipairs({"solar","wind","battery"}) do
+    assert(power.keepMount(lead,mount,"extender",mount,"-"))
+    assert(power.keepMount(lead,"extender",mount,"-",mount))
+end
+lead.bMooringCable=true
+assert(not power.keepMount(lead,"solar","extender","solar","-"))
+local crew=require("crew")
+local light={IsValid=valid,SetVisibility=function(self,on)self.enabled=on end,
+    IsVisible=function(self) return self.enabled end,Intensity=6000,
+    K2_SetWorldLocationAndRotation=function(self,at,rot) self.at,self.rot=at,rot end}
+function Rot(p,y,r) return {Pitch=p,Yaw=y,Roll=r} end
+local p={id=2,beam=light,aim=-15,lit=true}
+crew.light(p,{X=1,Y=2,Z=3},90)
+assert(math.abs(light.at.X-1)<.01 and light.at.Y==27 and light.rot.Pitch==-15)
+p.aim=nil
+crew.light(p,{X=1,Y=2,Z=3},90)
+assert(light.enabled==false)

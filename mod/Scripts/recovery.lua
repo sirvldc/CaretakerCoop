@@ -197,7 +197,7 @@ function M.init(logger,pc)
     log,localPC=logger,pc
     points,lastSample,deadSince,previous,alive,aliveFor,requested={},-100,nil,nil,nil,nil,nil
     M.dead=false
-    if Key and Key.F6 then RegisterKeyBind(Key.F6,function() if M.dead then requested=true end end) end
+    if Key and Key.F6 then require("lifetime").key(Key.F6,function() if M.dead then requested=true end end) end
 end
 function M.tick()
     local p=localPC().Pawn

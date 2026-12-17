@@ -334,7 +334,7 @@ end
 local function hookDeath()
     if deathHooked then return end
     deathHooked = true
-    local ok, err = pcall(RegisterHook, "/Game/Blueprints/AI/Swarm/BP_SwarmHandler.BP_SwarmHandler_C:OnParticleDeath_Event",
+    local ok, err = pcall(require("lifetime").hook, "/Game/Blueprints/AI/Swarm/BP_SwarmHandler.BP_SwarmHandler_C:OnParticleDeath_Event",
         function(ctx, _, key) pcall(onDeath, ctx, key) end)
     log("svärm: dödskrok %s", ok and "ok" or tostring(err))
 end
@@ -355,7 +355,7 @@ local function hookEggs()
         local target = string.format("/Game/Blueprints/AI/Characters/%s.%s_C:ReceiveAnyDamage", n, n)
         local fn = StaticFindObject(target)
         if not eggHooked[n] and fn and fn:IsValid() then
-            local ok, err = pcall(RegisterHook, target, function(ctx, dmg)
+            local ok, err = pcall(require("lifetime").hook, target, function(ctx, dmg)
                 pcall(function()
                     local path = pathOf(ctx:get())
                     for _, e in ipairs(eggHits) do if e[1] == path then return end end
@@ -383,7 +383,7 @@ local function hookBurst()
     local fn = StaticFindObject(target)
     if not (fn and fn:IsValid()) then return end
     burstHooked = true
-    local ok, err = pcall(RegisterHook, target, function(ctx, full)
+    local ok, err = pcall(require("lifetime").hook, target, function(ctx, full)
         pcall(function()
             -- The guest's own bursts count only alone far from the host, where its hits
             -- are not forwarded: the host's sack stood whole and came back after save

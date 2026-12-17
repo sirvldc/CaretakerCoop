@@ -535,7 +535,7 @@ end
 
 -- The follower plays the sender's motion back a little late, between two
 -- known states stamped with the sender's clock, so arrival jitter never shows.
-local RENDER_DELAY = 0.075
+local RENDER_DELAY = 0.115
 local clockOffset = {}     -- key -> local time minus sender time (smallest seen)
 
 -- A game that hitches loses time on its clock, so the real offset grows and
@@ -643,12 +643,16 @@ local function sample(key, buf)
     -- snapped back, and the guest standing on it fell into the hull (bench 2026-12-12).
     local last = buf[#buf]
     local okF, x, y, yaw = pcall(fitLine, buf, last and math.min(renderT, last.st + 0.3) or renderT)
-    if okF and x then p.x, p.y, p.yaw = x, y, yaw end
+    if okF and x and (x-p.x)^2+(y-p.y)^2<120^2 and math.abs(wrap(yaw-p.yaw))<4 then
+        p.x,p.y,p.yaw=x,y,yaw
+    end
     return p
 end
 
 function M.rawSample(key, buf, renderT)
     local n = #buf
+    if n==0 then return end
+    if renderT<=buf[1].st then return buf[1] end
     for i = n - 1, 1, -1 do
         local a, b = buf[i], buf[i + 1]
         if a.st <= renderT and renderT <= b.st then
@@ -661,9 +665,15 @@ function M.rawSample(key, buf, renderT)
     if n >= 2 and renderT > last.st then
         -- Late packets: carry on along the last motion for a moment.
         local prev = buf[n - 1]
-        local t = 1 + math.min(renderT - last.st, 0.3) / math.max(last.st - prev.st, 0.001)
-        return { x = lerp(prev.x, last.x, t), y = lerp(prev.y, last.y, t), z = lerp(prev.z, last.z, t),
-            pitch = last.pitch, yaw = lerpAngle(prev.yaw, last.yaw, t), roll = last.roll }
+        local span=last.st-prev.st
+        if span<0.015 or span>0.25 then return last end
+        local ahead=math.min(renderT-last.st,0.10)
+        local function predict(value,delta,rate)
+            return value+ahead*math.max(-rate,math.min(rate,delta/span))
+        end
+        return {x=predict(last.x,last.x-prev.x,2400),y=predict(last.y,last.y-prev.y,2400),
+            z=predict(last.z,last.z-prev.z,600),pitch=last.pitch,
+            yaw=predict(last.yaw,wrap(last.yaw-prev.yaw),60),roll=last.roll}
     end
     return last
 end
@@ -813,28 +823,37 @@ M.measure = false
 -- standing on it, saw the whole world jump (2026-11-15).
 local SKIP_MOVE, SKIP_ANGLE = 0.02, 0.002
 local lastPlaced = {}
-local placedCount = { placed = 0, skipped = 0, stepMax = 150, turnMax = 12, teleport = 3000, capAt = 0 }
+local placedCount = { placed = 0, skipped = 0 }
 -- A step this big in one frame is a teleport, not driving: docking, a quest
 -- change. Normal sailing is under 10 cm a frame in the reports.
 local BOAT_JUMP_CM = 150
 local lastJump = 0
--- The follower is put at the pose its playback time has reached, once per frame.
--- When that time leaps - a 360 ms frame, an offset reset - the put jumped 5 m in
--- one frame and the player on deck saw the boat fly (reports 2026-12-08). Such a
--- step is taken in pieces and the boat slides over; a real jump of the boat
--- (docking, a quest change) is more than placedCount.teleport and is put at once.
-
 local function samePose(q, p)
     return q and math.abs(q.x - p.x) < SKIP_MOVE and math.abs(q.y - p.y) < SKIP_MOVE and math.abs(q.z - p.z) < SKIP_MOVE
         and math.abs(wrap(q.yaw - p.yaw)) < SKIP_ANGLE and math.abs(wrap(q.pitch - p.pitch)) < SKIP_ANGLE
         and math.abs(wrap(q.roll - p.roll)) < SKIP_ANGLE
 end
 
+-- Keep the playback limit independent of local wave forces. A drifting
+-- hull needs a correction, but must never erase the preceding network pose.
+function M.limitPose(prev,p,dt)
+    dt=math.max(.001,math.min(.05,dt))
+    local dx,dy=p.x-prev.x,p.y-prev.y
+    local horizontal=math.sqrt(dx*dx+dy*dy)
+    local f=math.min(1,2700*dt/math.max(.001,horizontal))
+    local function limit(d,rate) return math.max(-rate*dt,math.min(rate*dt,d)) end
+    p.x,p.y=prev.x+dx*f,prev.y+dy*f
+    p.z=prev.z+limit(p.z-prev.z,700)
+    for _,axis in ipairs({"yaw","pitch","roll"}) do
+        p[axis]=prev[axis]+limit(wrap(p[axis]-prev[axis]),axis=="yaw" and 75 or 45)
+    end
+end
 local placedAt = {}         -- key -> last time the mod put the boat itself (follow or hold)
 
 local function follow(key, actor, s)
     local buf = s.buf
     if not buf or #buf == 0 or not clockOffset[key] then return end
+    local previousFrame=placedAt[key]
     placedAt[key] = now()
     setOwnMovement(key, actor, false)
     -- A boat moored in the other game: the hull's physics off here too. With it on,
@@ -865,16 +884,17 @@ local function follow(key, actor, s)
     -- put: a moored, held boat sends the same pose for minutes, and the
     -- follower's own boat drifted off meanwhile (2026-11-18).
     local q = lastPlaced[key]
+    local drift=false
     if q then
         local root = body(actor) or actor.RootComponent
         local cl, cr = root:K2_GetComponentLocation(), root:K2_GetComponentRotation()
         if math.abs(cl.X - q.x) > 1 or math.abs(cl.Y - q.y) > 1 or math.abs(cl.Z - q.z) > 1
             or math.abs(wrap((RotP(cr) or 0) - q.pitch)) > 0.1 or math.abs(wrap((cr.Roll or 0) - q.roll)) > 0.1
             or math.abs(wrap((cr.Yaw or 0) - q.yaw)) > 0.1 then
-            lastPlaced[key] = nil
+            drift=true
         end
     end
-    if not samePose(lastPlaced[key], p) then
+    if drift or not samePose(q,p) then
         -- Told before the hull moves: the cables on it are dragged along and
         -- whip for a moment otherwise (user 2026-12-07).
         local was = lastPlaced[key]
@@ -886,20 +906,11 @@ local function follow(key, actor, s)
                 if M.onJump then pcall(M.onJump) end
             end
         end
-        if was then
-            local dx, dy, dz = p.x - was.x, p.y - was.y, p.z - was.z
-            local d = math.sqrt(dx * dx + dy * dy + dz * dz)
-            if d > placedCount.stepMax and d <= placedCount.teleport then
-                local k = placedCount.stepMax / d
-                p.x, p.y, p.z = was.x + dx * k, was.y + dy * k, was.z + dz * k
-                if now() - placedCount.capAt > 1 then
-                    placedCount.capAt = now()
-                    log("båt %s: steg %.0f cm togs i %d cm, spelningen hackade", key, d, placedCount.stepMax)
-                end
-            end
-            local dyaw = wrap(p.yaw - was.yaw)
-            if math.abs(dyaw) > placedCount.turnMax and math.abs(dyaw) <= 120 then
-                p.yaw = was.yaw + (dyaw > 0 and placedCount.turnMax or -placedCount.turnMax)
+        if was and previousFrame and t-previousFrame<1 then
+            local delta=(p.x-was.x)^2+(p.y-was.y)^2+(p.z-was.z)^2
+            -- Only permit long-distance travel after several consistent samples.
+            if delta<10000^2 or #buf<3 then
+                M.limitPose(was,p,t-previousFrame)
             end
         end
         local hull = body(actor)
@@ -937,8 +948,7 @@ local function follow(key, actor, s)
             tostring(s.throttle), tostring(s.steer), placedCount.placed, placedCount.skipped, placedCount.dPos or 0, placedCount.dAng or 0)
         log("båt %s: samma tid %d, samma höjd %d (varav efter sista läget %d), längst före sista läget %.3f s", key,
             placedCount.sameT or 0, placedCount.flat or 0, placedCount.late or 0, placedCount.ahead or 0)
-        placedCount = { placed = 0, skipped = 0, prevRaw = placedCount.prevRaw,
-            stepMax = placedCount.stepMax, turnMax = placedCount.turnMax, teleport = placedCount.teleport, capAt = placedCount.capAt }
+        placedCount = { placed = 0, skipped = 0, prevRaw = placedCount.prevRaw }
     end
     -- Only a state the sender has kept for ANCHOR_STEADY: a flag flipping every
     -- second there sent these anchors up and down with it (player report 29/11).
@@ -1790,6 +1800,7 @@ local function setImpart(cm, addr, on)
     if impartFor == addr and impartOn == on then return end
     impartFor, impartOn = addr, on
     cm.bImpartBaseVelocityX, cm.bImpartBaseVelocityY, cm.bImpartBaseVelocityZ = on, on, on
+    cm.bImpartBaseAngularVelocity=on
 end
 
 local function carryAirborne()
@@ -1811,9 +1822,20 @@ local function carryAirborne()
         if b then carry.key, carry.loc, carry.rot = keyOf(b), b:K2_GetActorLocation(), b:K2_GetActorRotation() end
         return
     end
-    if mode ~= MOVE_FALLING or not carry.key then endCarry() return end
+    if mode ~= MOVE_FALLING or not carry.key then
+        if carry.key then setImpart(cm,addr,true) end
+        endCarry()
+        return
+    end
     local b = M.find(carry.key)
     if not b then endCarry() return end
+    if carry.frames==0 and M.peerControls(carry.key) then
+        local v,cap=cm.Velocity,math.max(900,(cm.JumpZVelocity or 0)*1.5)
+        if v.Z>cap then
+            log("deck: suppressed upward impulse %.0f cm/s",v.Z)
+            cm.Velocity={X=v.X,Y=v.Y,Z=math.max(0,cm.JumpZVelocity or 0)}
+        end
+    end
     local kml = UEHelpers.GetKismetMathLibrary()
     local one = { X = 1, Y = 1, Z = 1 }
     local old = kml:MakeTransform(carry.loc, carry.rot, one)
@@ -1824,7 +1846,7 @@ local function carryAirborne()
     local dest = kml:TransformLocation(kml:MakeTransform(l, r, one), rel)
     -- A streamed-in hull or an authority correction can move by kilometres.
     -- A falling passenger must never inherit that discontinuity.
-    if (dest.X-p.X)^2+(dest.Y-p.Y)^2+(dest.Z-p.Z)^2>350^2 then
+    if carry.frames>180 or (dest.X-p.X)^2+(dest.Y-p.Y)^2+(dest.Z-p.Z)^2>150^2 then
         endCarry()
         return
     end
@@ -1964,14 +1986,14 @@ local looping = false
 local function startLoop()
     if looping then return end
     looping = true
-    LoopInGameThreadWithDelay(16, function() onFrame(false) end)
+    require("lifetime").loop(16, function() onFrame(false) end)
 end
 
 local hooked = false
 function M.arm()
     if hooked then return end
     hooked = true
-    local ok, err = pcall(RegisterHook, FRAME_HOOK, function() onFrame(true) end)
+    local ok, err = pcall(require("lifetime").hook, FRAME_HOOK, function() onFrame(true) end)
     log("båt: bildrutekrok %s", ok and "ok" or tostring(err))
 end
 
@@ -2181,7 +2203,7 @@ function M.tick()
                     end
                     -- Looked up again by path: a UObject kept to a later tick has crashed UE4SS.
                     local path = actor:GetFullName():match("%S+%s+(%S+)")
-                    ExecuteInGameThreadWithDelay(1500, function()
+                    require("lifetime").delay(1500, function()
                         pcall(function()
                             local a = StaticFindObject(path)
                             if a and a:IsValid() then
@@ -2317,7 +2339,7 @@ function M.handle(msg)
     local n = {}
     for i=4,18 do
         n[i]=tonumber(msg[i])
-        if not n[i] or math.abs(n[i])>=1e9 then return true end
+        if not n[i] or n[i]~=n[i] or math.abs(n[i])>=1e9 then return true end
     end
     if msg[15]~="1" and msg[15]~="0" then return true end
     local last = prev and prev.buf[#prev.buf]
@@ -2332,6 +2354,24 @@ function M.handle(msg)
     end
     if not boats[key] and not prev then log("båt %s från den andra, finns inte här än", key) end
     local st = tonumber(msg[16]) or now()
+    if prev then
+        local tail=prev.buf[#prev.buf]
+        if tail and st<=tail.st and st>=tail.st-5 then return true end
+        if tail and st<tail.st-5 then clockOffset[key]=nil end
+        if tail and st>tail.st and st-tail.st<.45 then
+            local distance=(n[4]-tail.x)^2+(n[5]-tail.y)^2+(n[6]-tail.z)^2
+            if distance>(350+3000*(st-tail.st))^2 then
+                local q=prev.candidate
+                if not q or (n[4]-q.x)^2+(n[5]-q.y)^2+(n[6]-q.z)^2>600^2 then
+                    prev.candidate={x=n[4],y=n[5],z=n[6],n=1}
+                    return true
+                end
+                q.n=q.n+1
+                if q.n<3 then return true end
+                prev.buf={}
+            end
+        end
+    end
     local off = now() - st
     -- The smallest delay seen is the clock difference; both games run on the
     -- same kind of clock, so it does not drift.
@@ -2341,6 +2381,7 @@ function M.handle(msg)
     buf[#buf + 1] = { st = st, off = off, x = n[4], y = n[5], z = n[6], pitch = n[7] or 0, yaw = n[8], roll = n[9] or 0 }
     while #buf > 30 do table.remove(buf, 1) end
     remote[key] = {
+        relaxedAt=prev and prev.relaxedAt,
         seq = seq or 0, t = now(), buf = buf, throttle = tonumber(msg[17]), steer = tonumber(msg[18]),
         v = (n[10] and n[11] and n[12]) and { X = n[10], Y = n[11], Z = n[12], W = n[13] or 0 } or nil,
         anchors = msg[14] == "1", driving = msg[15] == "1",

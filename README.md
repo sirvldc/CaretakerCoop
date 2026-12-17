@@ -1,16 +1,20 @@
-# CaretakerCoop 0.4.7
+# CaretakerCoop 0.4.8
 
-[**Download the Windows launcher**](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.7/CaretakerCoop-Windows-x64.exe) · [Release files and checksums](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.7) · [Report a bug](https://github.com/sirvldc/CaretakerCoop/issues)
+[**Download the Windows launcher**](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.8/CaretakerCoop-Windows-x64.exe) · [Release files and checksums](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.8) · [Report a bug](https://github.com/sirvldc/CaretakerCoop/issues)
 
 Play with up to three friends online or on a trusted LAN. The launcher includes the Rust networking bridge, Lua mod and UE4SS. No Python, Rust or separate mod loader installation is required. This experimental Windows executable has no Authenticode certificate. Keep your security protections enabled and use a disposable world.
 
 **Experimental four-seat build for The Last Caretaker on Windows x64.** This unofficial mod targets Steam app 1783560, build 27464364, Unreal Engine 5.8. The launcher checks the Steam build before installation. Read [the test record](TESTING.md) before trusting a world to this build. A full multi-PC playthrough is still outstanding.
 
-## Playing together on 0.4.7
+## Playing together on 0.4.8
+
+Both players should use 0.4.8. The guest filters large one-frame boat corrections, and the mod suspends gameplay callbacks when a character dies. **F6** still attempts revival on checked ground without leaving the world. The native **Continue From Last Backup** button reloads a checkpoint. Guest changes after that checkpoint may be lost.
+
+Remote headlamps now cast a spotlight with the player's aim. Held electrical leads have a separate visual even if the local cable still appears reeled in. Battery and solar leads can reuse their original actors and sockets. Fixed generator wires wait five seconds before reporting an unplug so a quick rebuild on the same pair can keep the original route. If the game has already removed the mounted wire, the mod draws a direct span between the reconnected sockets. Bends, clamps, construction costs and power flow can still differ between games.
 
 On a moving boat, Escape holds your position relative to the deck while the game continues. The host now tracks swarm deaths separately for each enemy that uses a slot. Joining players receive the current swarm templates. Missing shark copies spawn at host coordinates. The mod also attempts to restore missing basketballs and supported attached deck containers. If a battery lead is missing locally, a visual cable can show the other player's interaction. That visual alone does not carry electricity.
 
-Reopen the launcher on every PC before joining. **Launchers from 0.4.2 through 0.4.6 update automatically.** Online discovery separates versions so everyone uses the same interaction and item messages. Use the same version on LAN too.
+Reopen the launcher on every PC before joining. **Launchers from 0.4.2 through 0.4.7 update automatically.** Online discovery separates versions so everyone uses the same interaction and item messages. Use the same version on LAN too.
 
 - To try a lower ping with trusted friends, turn off **Public** on both PCs and check **Direct P2P (shares IP)** before hosting or joining by invitation. This reveals your IP address to peers. Epic can fall back to a relay. Leave it off to keep using relays. Public games always use relays.
 - Enter an optional display name before hosting or joining. Teammate names and distances appear by default, even through walls. Off-screen markers show direction and elevation. **F7** hides or shows the markers for this session. The launcher shows seat, name, role, movement updates per second, ping and jitter. Ping includes both games and the network. A linked player may still be loading.
@@ -24,7 +28,7 @@ Reopen the launcher on every PC before joining. **Launchers from 0.4.2 through 0
 
 ## Automatic updates
 
-**Using 0.4.1 or earlier?** Download 0.4.7 once. Keep opening that EXE or the extracted portable launcher. Both official builds check this project's GitHub releases at startup, including prereleases with a signed update manifest. No GitHub login is needed. The version shown in the launcher is the version actually running.
+**Using 0.4.1 or earlier?** Download 0.4.8 once. Keep opening that EXE or the extracted portable launcher. Both official builds check this project's GitHub releases at startup, including prereleases with a signed update manifest. No GitHub login is needed. The version shown in the launcher is the version actually running.
 
 When an update is available, the launcher downloads it, verifies its signature and SHA-256 digest, runs a local self-test and opens the new version automatically. Active games and networking workers never start the updater. If the check or download fails, the launcher uses the last verified local copy or the original installation. Try again by reopening the launcher.
 
@@ -34,7 +38,7 @@ Updates live in `%LOCALAPPDATA%\CaretakerCoop\Updates`. The original EXE or ZIP 
 
 ## Play over the internet
 
-1. With Voyage closed, each player runs the [Windows launcher](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.7/CaretakerCoop-Windows-x64.exe). Leave **Online** and **Public** checked. The launcher downloads and verifies the [Epic runtime](EPIC.md) on first use and signs in with a device identity. No Developer Portal setup, password, invite code or port forwarding is required.
+1. With Voyage closed, each player runs the [Windows launcher](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.8/CaretakerCoop-Windows-x64.exe). Leave **Online** and **Public** checked. The launcher downloads and verifies the [Epic runtime](EPIC.md) on first use and signs in with a device identity. No Developer Portal setup, password, invite code or port forwarding is required.
 2. **Host** selects a disposable world save, enters a recognizable game name and clicks **Host public game**. Avoid account files. Anyone who finds the listing can join, receive a copy of the world including its metadata and change shared state. Leave personal information out of game names.
 3. **Join** automatically searches for games. Select your host and click **Join game**. The host assigns a seat. If the game is new, give Epic a few seconds or click **Refresh**. A full or offline game can remain listed temporarily. Only load worlds from hosts you trust. Names are not unique.
 4. Review the game's mod notice and leave the launcher running. Keep **Auto migration** enabled for checkpoint recovery. A promoted guest hosts publicly under the same game name with a new owner ID. The game restarts and unsaved changes can be lost.

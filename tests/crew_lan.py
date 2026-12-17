@@ -170,6 +170,23 @@ def run():
     )
     assert sum(v.carried for v in players.values()) == 35
     print("PASS partial withdrawals granted only seven more items")
+    previous = [v.carried for v in players.values()]
+    players[1].edit(7)
+    wait(lambda: all(v.snapshot()[1] == 7 for v in players.values()))
+    players[1].take(7)
+    # No guest has consumed any inbound receipt yet.
+    for i in (2, 3, 4):
+        players[i].take(3)
+        players[i].take(4)
+    wait(
+        lambda: sum(v.shortages for v in players.values()) == 8
+        and all(v.snapshot()[1] == 0 for v in players.values())
+    )
+    assert [v.carried for v in players.values()] == [previous[0] + 7, *previous[1:]], (
+        previous,
+        [v.carried for v in players.values()],
+    )
+    print("PASS host vs three guests making two withdrawals before the first receipt")
     # Both nearest helpers lack the part. Only the fourth seat can supply it.
     for i, n in ((2, 0), (3, 0), (4, 7), (1, 10)):
         players[i].construct(n)

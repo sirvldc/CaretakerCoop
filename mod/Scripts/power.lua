@@ -1299,7 +1299,7 @@ local function applyCable(cable, key, sockA, sockB, class, maxLen, len)
         if loose and copies[tostring(localId)] and (sockA == "-") ~= (sockB == "-") then
             local side = sockA == "-" and "SphereA" or "SphereB"
             if loose.held then
-                follow[key] = { path = pathOf(cable), side = side, back = loose.back, sender = net.sender }
+                follow[key] = { path = pathOf(cable), side = side, back = loose.back, sender = loose.sender }
             elseif follow[key] or loose.pos then
                 follow[key] = nil
                 if loose.pos then pcall(function() cable[side]:K2_SetWorldLocation(loose.pos, false, {}, true) end) end
@@ -1368,13 +1368,14 @@ local function applyCable(cable, key, sockA, sockB, class, maxLen, len)
     -- where it lies there.
     local loose = looseInfo[key]
     local held = not loose or loose.held
-    local puppet = puppetOf()
+    local peer=loose and loose.sender and require("crew").peers[loose.sender]
+    local puppet = peer and peer.actor or (not peer and puppetOf())
     local hand = puppet and puppet:IsValid() and puppet:K2_GetActorLocation()
     if hand then hand.Z = hand.Z + 100 end
     if not held then hand = loose.pos end
     follow[key] = nil
     if held and copies[tostring(localId)] and (sockA == "-") ~= (sockB == "-") then
-        follow[key] = { path = pathOf(cable), side = sockA == "-" and "SphereA" or "SphereB", back = loose and loose.back, sender = net.sender }
+        follow[key] = { path = pathOf(cable), side = sockA == "-" and "SphereA" or "SphereB", back = loose and loose.back, sender = loose and loose.sender or net.sender }
     end
     for _, side in ipairs({ { sockA, hereA, cable.SphereA }, { sockB, hereB, cable.SphereB } }) do
         local want, have, sphere = side[1], side[2], side[3]
@@ -1664,6 +1665,9 @@ local missingSince = {}      -- key -> when a cable message first named a socket
 local MISSING_WAIT = 6
 
 local function handleCable(msg)
+    -- Deferred socket resolution must retain the sender, even when processed
+    -- outside session.dispatch (after net.sender has been cleared).
+    msg.origin=msg.origin or net.sender
     local key, class = msg[3], msg[4]
     limited[key] = nil
     local sockA, sockB = bodyEnd(msg[5]), bodyEnd(msg[6])
@@ -1671,7 +1675,7 @@ local function handleCable(msg)
     if tonumber(msg[13]) then consumedOf[key] = tonumber(msg[13]) end
     if msg[9] then
         local x, y, z = tonumber(msg[10]), tonumber(msg[11]), tonumber(msg[12])
-        looseInfo[key] = { held = msg[9] == "1" or msg[9] == "2", back = msg[9] == "2",
+        looseInfo[key] = { sender=msg.origin, held = msg[9] == "1" or msg[9] == "2", back = msg[9] == "2",
             pos = x and y and z and { X = x, Y = y, Z = z } or nil }
         if not looseInfo[key].held and not looseInfo[key].pos then looseInfo[key].held = true end
     end
@@ -2392,7 +2396,10 @@ function FZ.followEnds()
             end
             c[f.side]:K2_SetWorldLocation(hand, false, {}, true)
         end)
-        if not okF then follow[key] = nil end
+        if not okF then
+            f.failures=(f.failures or 0)+1
+            if f.failures>=30 then log("cable end %s lost for seat %s",key,tostring(f.sender)) follow[key]=nil end
+        else f.failures=0 end
     end
 end
 function M.frame()

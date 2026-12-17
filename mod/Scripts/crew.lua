@@ -160,13 +160,13 @@ local function send()
     local loc,r=body:K2_GetActorLocation(),body:K2_GetActorRotation()
     local deck=""
     local ok,key,rel,rot=pcall(function()
-        local base=body.BasedMovement.MovementBase
-        if not valid(base) then return end
-        local parent=base:GetOwner()
-        for k,b in pairs(boat.list()) do
-            if valid(b) and parent:GetAddress()==b:GetAddress() then
-                return k,U.GetKismetMathLibrary():InverseTransformLocation(b:GetTransform(),loc),r.Yaw-b:K2_GetActorRotation().Yaw
-            end
+        -- A passenger may be standing on a build attached to the deck.
+        local b=boat.under(body)
+        if not valid(b) then return end
+        local key=boat.keyOf(b)
+        local listed=boat.find(key)
+        if valid(listed) and listed:GetAddress()==b:GetAddress() then
+            return key,U.GetKismetMathLibrary():InverseTransformLocation(b:GetTransform(),loc),r.Yaw-b:K2_GetActorRotation().Yaw
         end
     end)
     if ok and key then deck,loc,r=key,rel,{Yaw=rot} end
@@ -196,6 +196,8 @@ function M.tick()
             end
             if valid(p.actor) then
                 p.inv.tick()
+                local done,err=pcall(p.anim.effects,p.actor)
+                if not done and not p.effectError then p.effectError=true log("gesture effect: %s",tostring(err)) end
                 local shown,why=pcall(p.gear.show)
                 if not shown and not p.gearErr then log("gear display: %s",tostring(why)) p.gearErr=true end
             end
@@ -207,7 +209,7 @@ function M.tick()
             if interval>=1 then
                 p.rate=math.floor((p.updates or 0)/interval+.5)
                 p.updates=0
-                local recent=p.reply and t-p.reply<4
+                local recent=p.reply and p.rtt and t-p.reply<4
                 stats[#stats+1]=table.concat({p.id,p.name,recent and p.rtt or -1,
                     recent and p.jitter or -1,p.rate,math.floor((t-p.last)*1000)}, "|")
             end

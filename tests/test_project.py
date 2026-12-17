@@ -256,6 +256,30 @@ class Gameplay(unittest.TestCase):
             assert(b(a,{X=0,Y=-100,Z=0},90)=="Behind   1m")
         """)
 
+    def test_crew_default_markers(self):
+        self.lua.globals().case = "marker"
+        self.lua.execute((ROOT / "tests/live_sync.lua").read_text())
+
+    def test_passenger_on_construction(self):
+        self.lua.globals().case = "passenger"
+        self.lua.execute((ROOT / "tests/live_sync.lua").read_text())
+
+    def test_hand_targets(self):
+        self.lua.globals().case = "hands"
+        self.lua.execute((ROOT / "tests/live_sync.lua").read_text())
+
+    def test_grounded_recovery(self):
+        self.lua.globals().case = "recovery"
+        self.lua.execute((ROOT / "tests/live_sync.lua").read_text())
+
+    def test_missing_deck(self):
+        self.lua.globals().case = "deck"
+        self.lua.execute((ROOT / "tests/live_sync.lua").read_text())
+
+    def test_fast_landing(self):
+        self.lua.globals().case = "flight"
+        self.lua.execute((ROOT / "tests/live_sync.lua").read_text())
+
     def test_scrap(self):
         self.lua.execute((ROOT / "tests/scrap.lua").read_text())
 

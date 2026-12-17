@@ -179,20 +179,34 @@ def move_loader(src, dst):
 
 
 UPGRADES = {
+    "gear.lua": {
+        "d829f9ef0c25f01a95d57e9eed69dd8ab63f2a2cdec564bb99cbf4e5c8647b0f",
+    },
+    "drops.lua": {
+        "31991154d53d490660f45f45743c4e44ee502f2295d3947c6be17e2e477e6a3f",
+    },
+    "anim.lua": {
+        "b179d4dc8e7afab3784eb756febb3b8e48ad5b2ab936e53e40d837ba7623d647",
+    },
     "props.lua": {
+        "6bfc2d2228bf16f8bacf5cef4c63a795a6a45d754e23640d1d8301d1765668e3",
         "68c86c0163f6a59e3afcd8ea0c245ac1ea4e96c834b3c77bd9148ab5a6e88c35",
     },
     "power.lua": {
+        "aa29706fab539a6b086e5c3cab99132e290a79e8a863c746c9f103e1768106b6",
         "f3433b852946c8e7695717b56cdc11c288e66fbf13bb5dbbbb653122a78edc97",
     },
+    "hud.lua": {"edc5cac1901b20ce7e9afcf1df3f55651068ff88acfca4af52561bd6548ee7fa"},
     "main.lua": {
         "1dca786c3d6325274e15a6bae3f07b20777e3bc8483d6782175fb38015a8cd8b",
     },
     "boat.lua": {
+        "cd47a0e5f1d1beba32ace46aeec4f5b13598d00674e0c2d3c63c416e6e22cafb",
         "728c7bd8c7a5f16bd9b2a975778e062ef1c2f8a8f15d7c4fd79bf51dfe3d1eb2",
         "dd86ab69e7af2d64539e856cf33561c1d3063281a09fc324d6cd16e14400217e",
     },
     "boxes.lua": {
+        "6e71dd66e17d5a55f83f41e8e1395819b3901ee1f316d5f492cabc461af1a01e",
         "ac4e7ebff3dc1d1ca185adcf7424123ea9d49ca7342927dd42441017f308fee0",
         "a619b8dcee303059d808816d71099d3e00a40941d39c182b07b0a9382bd5391c",
     },
@@ -201,9 +215,11 @@ UPGRADES = {
         "a0a2b19b5120b75221ace26c2fdc0d3ee2e03c266dfb70c2bf835d50ac545085",
     },
     "build.lua": {
+        "5e620e67c2b652d27e8764cf31423917d88911c6fb2f8fafd836d6a7fce40b5a",
         "9c06528d55180158794d7c939e30109da271c3099367ef6f275f2a254a6b7adc",
     },
     "crew.lua": {
+        "a4e39c59971e916e27703cb2657fdc8dd487b906f2e99c1bf50f0009ed87d38d",
         "d0f6d87d8e1d6726e6d8d04c08e13543ce0cb205ee2f951e796d873b4a8e13f8",
         "14a3e9115636de45b8242d4d1711e19d4dd731baf436b35a5abec7b4dec86905",
     },
@@ -215,6 +231,7 @@ UPGRADES = {
         "1a8987567f272d4d4171ffcc01bd3bd9b7681ece225ed2fbb5b7fa4c6af7e109",
     },
     "session.lua": {
+        "222858be98ad3c29de5b5d90221434c7280acee6daa333c9c38ee9c6b99edc39",
         "9f837770f1cd4a6fdc3aed4ae86c372c044ae2cce61fe1723602cb08800c461c",
         "18da5181cf12cde22be039d8c11966bb017106d60440afdae5adb14e8fa43454",
         "772bfe4da3bffe94425a268530e12b67d87254891051639261c7e44be764a535",
@@ -238,7 +255,7 @@ def install(binary):
             return
         for src in changed:
             old = scripts / src.name
-            if src.name in {"gear.lua","hud.lua"} and not old.exists() and old.resolve()==old.absolute():
+            if src.name in {"gear.lua","hud.lua","recovery.lua","interact.lua"} and not old.exists() and old.resolve()==old.absolute():
                 continue
             if (
                 not old.is_file()
@@ -577,201 +594,157 @@ class Launcher:
         self.source = None
         root.title("CaretakerCoop  /  Multiplayer")
         root.resizable(False, False)
-        bg = "#0b1c25"
-        root.configure(bg=bg, padx=28, pady=24)
+        # Keep the footer accessible on short displays at high text scaling.
+        if root.winfo_screenheight() < 780:
+            root.tk.call("tk", "scaling", min(float(root.tk.call("tk", "scaling")), 1.15))
+        bg, panel, well = "#0b1720", "#112631", "#193441"
+        ink, muted, mint, gold = "#f3f8f8", "#abc2cb", "#69e2c6", "#ffc270"
+        root.configure(bg=bg, padx=24, pady=18)
+        style = ttk.Style(root)
+        style.theme_use("clam")
+        style.configure("Sea.TButton", font=("Segoe UI", 10), background=well,
+                        foreground=ink, borderwidth=0, padding=(12, 6), focuscolor=mint)
+        style.map("Sea.TButton", background=[("active", "#285163")],
+                  foreground=[("disabled", "#73929e")])
+        for kind in ("TEntry", "TCombobox"):
+            name = "Sea." + kind
+            style.configure(name, padding=6, fieldbackground=well, foreground=ink,
+                            insertcolor=ink, arrowcolor=ink, background=well, bordercolor=well,
+                            lightcolor=well, darkcolor=well)
+            style.map(name, fieldbackground=[("disabled", bg), ("readonly", well)],
+                      bordercolor=[("focus", mint)], foreground=[("disabled", muted), ("readonly", ink)])
         self.mode = tk.StringVar(value="Host")
         self.slot = tk.StringVar(value="2")
         self.addr = tk.StringVar(value="0.0.0.0")
-        self.code = tk.StringVar()
-        self.status = tk.StringVar(
-            value="Choose a world copy and share the invitation privately."
-        )
-        self.file = tk.StringVar(value="No world selected")
-
-        def label(text, row, **kw):
-            tk.Label(
-                root,
-                text=text,
-                bg=bg,
-                fg=kw.pop("fg", "#acd0d6"),
-                font=kw.pop("font", ("Segoe UI", 10)),
-                anchor="w",
-                justify="left",
-                **kw,
-            ).grid(row=row, column=0, columnspan=3, sticky="ew", pady=4)
-
-        label("CARETAKER  /  CO-OP", 0, font=("Segoe UI", 21, "bold"), fg="#ffca78")
-        label(
-            "v"
-            + updates.VERSION
-            + "    •    Online and LAN    •    Steam build "
-            + VERSION,
-            1,
-        )
-        tabs = tk.Frame(root, bg=bg)
-        tabs.grid(row=2, column=0, columnspan=3, sticky="ew", pady=14)
-        for option in ("Host", "Join", "Take over"):
-            ttk.Radiobutton(
-                tabs, text=option, variable=self.mode, value=option, command=self.change
-            ).pack(side="left", padx=(0, 14))
+        self.code, self.status, self.file = tk.StringVar(), tk.StringVar(), tk.StringVar()
+        self.warning, self.invite_hint = tk.StringVar(), tk.StringVar()
+        self.room_name = tk.StringVar(value="Lighthouse " + str(1000 + secrets.randbelow(9000)))
+        self.nickname = tk.StringVar()
+        self.searching, self.search_epoch, self.rooms = False, 0, []
+        self.session_title, self.public = "", False
         public = epic_sdk.bundled().is_file()
-        self.epic_var = tk.BooleanVar(
-            value=public or (PROFILES / "Epic/client.dat").is_file()
-        )
-        self.epic_toggle = ttk.Checkbutton(
-            tabs, text="Online", variable=self.epic_var, command=self.change
-        )
-        self.epic_toggle.pack(side="left")
+        self.epic_var = tk.BooleanVar(value=public or (PROFILES / "Epic/client.dat").is_file())
         self.listed = tk.BooleanVar(value=public)
-        self.list_toggle = ttk.Checkbutton(
-            tabs, text="Public", variable=self.listed, command=self.change
-        )
-        self.list_toggle.pack(side="left", padx=(10, 0))
-        if not public:
-            ttk.Button(tabs, text="Setup", command=self.epic_setup).pack(
-                side="left", padx=(8, 0)
-            )
-        self.room_name = tk.StringVar(
-            value="Lighthouse " + str(1000 + secrets.randbelow(9000))
-        )
-        self.searching = False
-        self.search_epoch = 0
-        self.rooms = []
-        self.session_title = ""
-        self.public = False
-        self.select = ttk.Button(root, text="Select save…", command=self.pick)
-        self.select.grid(row=3, column=0, sticky="w")
-        self.filename = tk.Label(
-            root, textvariable=self.file, bg=bg, fg="white", width=43, anchor="w"
-        )
-        self.filename.grid(row=3, column=1, columnspan=2)
-        tk.Label(
-            root, text="Host IPv4 address", bg=bg, fg="#acd0d6", font=("Segoe UI", 10)
-        ).grid(row=4, column=0, columnspan=2, sticky="w")
-        tk.Label(
-            root, text="Guest seat", bg=bg, fg="#acd0d6", font=("Segoe UI", 10)
-        ).grid(row=4, column=2, sticky="e")
-        self.address = ttk.Combobox(root, textvariable=self.addr, width=43)
-        self.address.grid(row=5, column=0, columnspan=2, sticky="ew", pady=4)
-        self.seat = ttk.Combobox(
-            root,
-            textvariable=self.slot,
-            values=("2", "3", "4"),
-            width=6,
-            state="disabled",
-        )
-        self.seat.grid(row=5, column=2, sticky="e")
-        self.invite_hint = tk.StringVar()
-        label("", 6, textvariable=self.invite_hint)
-        self.token = ttk.Entry(root, textvariable=self.code, width=50, show="*")
-        self.token.grid(row=7, column=0, columnspan=2, sticky="ew")
-        self.copy = ttk.Button(root, text="Copy", command=self.copy_key)
-        self.copy.grid(row=7, column=2, sticky="e")
-        self.quick = ttk.Button(root, text="Resume latest", command=self.resume)
-        self.quick.grid(row=12, column=0, sticky="w", pady=8)
         self.auto = tk.BooleanVar(value=True)
-        self.prompt = tk.Checkbutton(
-            root,
-            variable=self.auto,
-            text="Auto migration • reload from checkpoint",
-            bg=bg,
-            fg="#83e3d2",
-            selectcolor=bg,
-            activebackground=bg,
-            activeforeground="white",
-        )
-        self.prompt.grid(row=12, column=1, columnspan=2)
-        self.warning = tk.StringVar()
-        label("", 8, textvariable=self.warning, wraplength=460)
-        self.private_widgets = [
-            w for row in range(4, 8) for w in root.grid_slaves(row=row)
-        ]
+
+        def label(parent, text="", color=muted, size=10, bold=False, **kw):
+            return tk.Label(parent, text=text, fg=color, bg=parent["bg"], anchor="w",
+                            justify="left", font=("Segoe UI", size, "bold" if bold else "normal"), **kw)
+
+        def button(parent, text, cmd):
+            return ttk.Button(parent, text=text, command=cmd, style="Sea.TButton")
+
+        def check(parent, text, var, cmd=None):
+            return tk.Checkbutton(parent, text=text, variable=var, command=cmd,
+                                  font=("Segoe UI", 10), bg=parent["bg"], fg=ink,
+                                  activebackground=parent["bg"], activeforeground=mint,
+                                  disabledforeground=muted, selectcolor=well, bd=0, highlightthickness=0)
+
+        header = tk.Frame(root, bg=bg)
+        header.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(0, 15))
+        icon = tk.Canvas(header, width=44, height=44, bg=bg, highlightthickness=0)
+        icon.pack(side="left", padx=(0, 10))
+        icon.create_oval(2, 2, 42, 42, outline=mint, width=2)
+        icon.create_polygon(13, 30, 26, 8, 29, 34, 22, 26, fill=mint)
+        icon.create_polygon(26, 8, 22, 26, 29, 34, fill="#38a897")
+        label(header, "CaretakerCoop", ink, 19, True).pack(side="left")
+        label(header, "  v" + updates.VERSION, mint).pack(side="left", pady=(6, 0))
+        label(header, "STEAM   /   " + VERSION, muted, 9, True).pack(side="right")
+
+        tabs = tk.Frame(root, bg=panel)
+        tabs.grid(row=1, column=0, columnspan=3, sticky="ew")
+        for option in ("Host", "Join", "Take over"):
+            tk.Radiobutton(tabs, text=option, variable=self.mode, value=option, command=self.change,
+                           indicatoron=False, font=("Segoe UI", 11, "bold"), bd=0, pady=8,
+                           fg=ink, bg=panel, activebackground=well, activeforeground=mint,
+                           selectcolor="#236253", highlightthickness=0, width=12).pack(
+                               side="left", expand=True, fill="x")
+        network = tk.Frame(root, bg=bg)
+        network.grid(row=2, column=0, columnspan=3, sticky="ew", pady=11)
+        label(network, "CONNECTION", muted, 9, True).pack(side="left", padx=(0, 16))
+        self.epic_toggle = check(network, "Online", self.epic_var, self.change)
+        self.list_toggle = check(network, "Public", self.listed, self.change)
+        self.epic_toggle.pack(side="left")
+        self.list_toggle.pack(side="left", padx=12)
+        if not public:
+            button(network, "Setup", self.epic_setup).pack(side="right")
+        self.select = button(root, "Select save...", self.pick)
+        self.select.grid(row=3, column=0, sticky="w")
+        self.filename = label(root, color=ink, textvariable=self.file, width=38)
+        self.filename.grid(row=3, column=1, columnspan=2, sticky="ew", padx=(10, 0))
+        self.lan_hint = label(root, "Host IPv4 address")
+        self.lan_hint.grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        self.seat_hint = label(root, "Guest seat")
+        self.seat_hint.grid(row=4, column=2, sticky="e", pady=(8, 0))
+        self.address = ttk.Combobox(root, textvariable=self.addr, width=32, style="Sea.TCombobox")
+        self.address.grid(row=5, column=0, columnspan=2, sticky="ew", pady=4)
+        self.seat = ttk.Combobox(root, textvariable=self.slot, values=("2", "3", "4"),
+                                 width=6, state="disabled", style="Sea.TCombobox")
+        self.seat.grid(row=5, column=2, sticky="e")
+        label(root, textvariable=self.invite_hint).grid(row=6, column=0, columnspan=3, sticky="ew")
+        self.token = ttk.Entry(root, textvariable=self.code, width=34, show="*", style="Sea.TEntry")
+        self.token.grid(row=7, column=0, columnspan=2, sticky="ew", pady=4)
+        self.copy = button(root, "Copy", self.copy_key)
+        self.copy.grid(row=7, column=2, sticky="e")
+        self.private_widgets = [w for row in range(4, 8) for w in root.grid_slaves(row=row)]
+
         self.host_panel = tk.Frame(root, bg=bg)
-        tk.Label(self.host_panel, text="Public game name", fg="#acd0d6", bg=bg).pack(
-            anchor="w", pady=(12, 5)
-        )
-        self.name_input = ttk.Entry(
-            self.host_panel, textvariable=self.room_name, width=43
-        )
+        label(self.host_panel, "Public game name").pack(anchor="w", pady=(7, 3))
+        self.name_input = ttk.Entry(self.host_panel, textvariable=self.room_name, style="Sea.TEntry",
+                                    font=("Segoe UI", 11))
         self.name_input.pack(fill="x")
-        tk.Label(
-            self.host_panel,
-            text="Players can find this name in Join. Up to four players.",
-            fg="#83e3d2",
-            bg=bg,
-        ).pack(anchor="w", pady=12)
         self.join_panel = tk.Frame(root, bg=bg)
-        self.games = tk.Listbox(
-            self.join_panel,
-            height=5,
-            exportselection=False,
-            bg="#122c36",
-            fg="white",
-            selectbackground="#ffc167",
-            selectforeground="#0b1c25",
-            font=("Segoe UI", 11),
-            bd=0,
-            highlightthickness=1,
-            highlightbackground="#335460",
-            activestyle="none",
-        )
+        self.games = tk.Listbox(self.join_panel, height=5, exportselection=False, bg=well, fg=ink,
+                                selectbackground=mint, selectforeground=bg, font=("Segoe UI", 11),
+                                bd=0, highlightthickness=0, activestyle="none")
         scroll = ttk.Scrollbar(self.join_panel, command=self.games.yview)
         self.games.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
         self.games.pack(side="left", fill="both", expand=True)
         self.games.bind("<Double-Button-1>", lambda e: self.begin())
         self.games.bind("<Return>", lambda e: self.begin())
-        self.start = tk.Button(
-            root,
-            text="Install and host",
-            bg="#ffc167",
-            fg="#0b1c25",
-            bd=0,
-            pady=10,
-            font=("Segoe UI", 11, "bold"),
-            command=self.begin,
-        )
-        self.start.grid(row=9, column=0, columnspan=3, sticky="ew", pady=12)
-        label(
-            "",
-            10,
-            textvariable=self.status,
-            width=54,
-            wraplength=390,
-            fg="#83e3d2",
-            height=3,
-        )
-        ttk.Button(root, text="Remove loader", command=self.uninstall).grid(
-            row=11, column=0, sticky="w"
-        )
-        ttk.Button(root, text="Open profiles", command=self.profiles).grid(
-            row=11, column=1
-        )
-        ttk.Button(root, text="Stop bridge", command=self.stop).grid(
-            row=11, column=2, sticky="e"
-        )
-        self.nickname=tk.StringVar()
-        self.crew_panel=tk.Frame(root,bg="#102a36",padx=16,pady=14)
-        panel=self.crew_panel
-        def crew_label(parent,txt,color,sz=10,bold=False):
-            label=tk.Label(parent,text=txt,anchor="w",bg=parent["bg"],fg=color,
-                           font=("Segoe UI",sz,"bold" if bold else "normal"))
-            label.pack(fill="x")
-            return label
-        crew_label(panel,"CREW   /   4 SEATS","#ffca78",14,True)
-        crew_label(panel,"Your display name","#acd0d6")
-        self.nickname_input=ttk.Entry(panel,textvariable=self.nickname,width=25)
-        self.nickname_input.pack(fill="x",pady=(4,0))
-        crew_label(panel,"Optional   /   16 characters","#97b5c3",9)
-        self.crew_cards=[]
-        for i in range(1,5):
-            card=tk.Frame(panel,bg=bg,padx=10,pady=6)
-            card.pack(fill="x",pady=(10,0))
-            self.crew_cards.append((crew_label(card,f"P{i}    Open seat","#f1faf9",11,True),
-                crew_label(card,"Host" if i==1 else "Guest","#83e3d2",9),
-                crew_label(card,"","#acd0d6",9)))
-        crew_label(panel,"F7   /   Toggle crew compass","#ffca78",9)
-        self.crew_panel.grid(row=0,column=3,rowspan=13,sticky="ns",padx=(18,0))
+        self.quick = button(root, "Resume latest", self.resume)
+        self.quick.grid(row=8, column=0, sticky="w", pady=7)
+        self.prompt = check(root, "Automatic host migration", self.auto)
+        self.prompt.grid(row=8, column=1, columnspan=2, sticky="e")
+        label(root, textvariable=self.warning, wraplength=375, size=9, height=3).grid(
+            row=9, column=0, columnspan=3, sticky="ew")
+        self.start = tk.Button(root, text="Host game", bg=gold, fg=bg, activebackground="#ffd397",
+                               activeforeground=bg, disabledforeground="#805b33", bd=0, pady=9,
+                               font=("Segoe UI", 12, "bold"), command=self.begin)
+        self.start.grid(row=10, column=0, columnspan=3, sticky="ew", pady=(7, 4))
+        status = label(root, textvariable=self.status, width=54, wraplength=375, height=3, color=mint)
+        status.grid(row=11, column=0, columnspan=3, sticky="ew")
+        status.bind("<Configure>", lambda e: status.configure(wraplength=max(100, e.width - 12)))
+        self.crew_panel = roster = tk.Frame(root, bg=panel, padx=16, pady=12)
+        roster.grid(row=1, column=3, rowspan=11, sticky="ns", padx=(24, 0))
+        title = tk.Frame(roster, bg=panel)
+        title.pack(fill="x")
+        label(title, "Crew", ink, 14, True).pack(side="left")
+        self.occupancy = label(title, "0 / 4", mint, 11, True)
+        self.occupancy.pack(side="right")
+        label(roster, "Display name   /   optional", size=9).pack(anchor="w", pady=(7, 2))
+        self.nickname_input = ttk.Entry(roster, textvariable=self.nickname, width=24,
+                                        style="Sea.TEntry", font=("Segoe UI", 10))
+        self.nickname_input.pack(fill="x")
+        self.crew_cards = []
+        for i in range(1, 5):
+            card = tk.Frame(roster, bg=panel)
+            card.pack(fill="x", expand=True, pady=(8, 1))
+            tk.Frame(card, height=1, bg="#294450").pack(fill="x", pady=(0, 5))
+            fields = (label(card, f"P{i}    Open seat", muted, 10, True),
+                      label(card, "Host" if i==1 else "Guest", muted, 9), label(card, "", mint, 9))
+            for field in fields:
+                field.pack(fill="x")
+            self.crew_cards.append(fields)
+        footer = tk.Frame(root, bg=bg)
+        footer.grid(row=12, column=0, columnspan=4, sticky="ew", pady=(14, 0))
+        button(footer, "Open profiles", self.profiles).pack(side="left")
+        self.stop_button = button(footer, "Stop bridge", self.stop)
+        self.stop_button.pack(side="left", padx=8)
+        self.stop_button.configure(state="disabled")
+        button(footer, "Remove loader", self.uninstall).pack(side="left")
+        label(footer, "F7    Toggle teammate names", muted, 9).pack(side="right")
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.change()
 
@@ -875,6 +848,10 @@ class Launcher:
         self.online = self.epic_var.get()
         self.public = self.online and self.listed.get()
         self.list_toggle.configure(state="normal" if self.online else "disabled")
+        if not self.online:
+            self.list_toggle.pack_forget()
+        else:
+            self.list_toggle.pack(side="left", padx=12)
         self.host_panel.grid_remove()
         self.join_panel.grid_remove()
         self.name_input.configure(state="normal")
@@ -885,7 +862,7 @@ class Launcher:
                 w.grid()
         self.select.configure(text="Select save…", command=self.pick)
         self.warning.set(
-            "Guests receive a world copy. Invite trusted friends only.\nAuto migration restarts Voyage. Unsaved progress can be lost."
+            "Guests get a world copy. Only play with people you trust.\nMigration restarts Voyage from the latest checkpoint."
         )
         self.invite_hint.set(
             "Epic invitation    /    relay only"
@@ -894,6 +871,21 @@ class Launcher:
         )
         self.prompt.configure(state="normal")
         guest = self.mode.get() == "Join"
+        if guest and not self.public:
+            self.select.grid_remove()
+        else:
+            self.select.grid()
+        if guest:
+            self.quick.grid_remove()
+        else:
+            self.quick.grid()
+        self.lan_hint.configure(text="Connection" if self.online else "Host IPv4 address")
+        if not guest:
+            self.seat.grid_remove()
+            self.seat_hint.grid_remove()
+        if self.online and not guest:
+            self.lan_hint.grid_remove()
+            self.address.grid_remove()
         local = lan_addresses()
         self.address.configure(values=[] if guest else local + ["0.0.0.0"])
         self.addr.set("" if guest else local[0] if len(local) == 1 else "0.0.0.0")
@@ -901,6 +893,8 @@ class Launcher:
         if self.online:
             self.addr.set("Epic handles routing")
         self.copy.configure(text="Paste" if guest else "Copy")
+        keep = self.source if getattr(self,"previous_mode",None)==self.mode.get() and not guest else None
+        self.previous_mode = self.mode.get()
         self.source = None
         self.file.set(
             "Enter the host’s invitation"
@@ -945,14 +939,14 @@ class Launcher:
             )
         if self.public:
             panel = self.join_panel if guest else self.host_panel
-            panel.grid(row=4, column=0, columnspan=3, rowspan=4, sticky="nsew", pady=6)
+            panel.grid(row=4, column=0, columnspan=3, sticky="nsew", pady=6)
             if guest:
                 self.select.configure(
                     text="Refresh", command=self.refresh, state="normal"
                 )
                 self.file.set("Public games   •   4 players max")
                 self.warning.set(
-                    "Join hosts you trust. Their world will load on your PC.\nIf promoted, you will host this public game."
+                    "Join hosts you trust. Their world will load on your PC.\nMigration can restart Voyage with you as the public host."
                 )
                 self.start.configure(text="Join game", state="disabled")
                 self.rooms = []
@@ -960,12 +954,15 @@ class Launcher:
                 self.refresh()
             else:
                 self.warning.set(
-                    "Anyone can join and receive a world copy. Use a test save.\nTurn off Public to invite only people you trust."
+                    "Anyone can join and receive a copy of this save.\nMigration restarts Voyage from the latest checkpoint."
                 )
                 self.start.configure(text="Host public game")
                 self.status.set(
-                    "Choose a save and a game name. No invite code required."
+                    "Choose a save. Friends can find this game by name in Join."
                 )
+
+        if keep:
+            self.choose(keep)
 
     def room_task(self, dest=()):
         from concurrent.futures import ThreadPoolExecutor
@@ -1282,6 +1279,8 @@ class Launcher:
                 self.player, addr, self.channel, self.folder, self.key, self.migrate
             )
         self.prompt.configure(state="disabled")
+        if hasattr(self, "stop_button"):
+            self.stop_button.configure(state="normal")
         if getattr(self, "public", False):
             self.name_input.configure(state="disabled")
             self.select.configure(state="disabled")
@@ -1369,11 +1368,16 @@ class Launcher:
             self.select.configure(state="normal")
             self.seat.configure(state="disabled")
             self.quick.configure(state="normal", text="Resume latest")
+            if hasattr(self, "crew_cards"):
+                self.quick.grid()
+                self.select.grid()
+                self.seat.grid_remove()
+                self.seat_hint.grid_remove()
             self.start.configure(text="Install and host")
             if getattr(self, "public", False):
                 self.join_panel.grid_remove()
                 self.host_panel.grid(
-                    row=4, column=0, columnspan=3, rowspan=4, sticky="nsew", pady=6
+                    row=4, column=0, columnspan=3, sticky="nsew", pady=6
                 )
                 self.select.configure(text="Select save…", command=self.pick)
                 self.start.configure(text="Host public game")
@@ -1403,9 +1407,11 @@ class Launcher:
         rows=crew_rows(self.channel,self.player,self.nickname.get().strip()) if active else [
             ("Open seat","Host" if i==1 else "Guest","") for i in range(1,5)]
         for i,(card,(name,status,stats)) in enumerate(zip(self.crew_cards,rows),1):
-            card[0].configure(text=f"P{i}    {name}")
+            card[0].configure(text=f"P{i}    {name}", fg="#f3f8f8" if stats else "#abc2cb")
             card[1].configure(text=status)
-            card[2].configure(text=stats)
+            card[2].configure(text=stats, fg="#ffc270" if stats.startswith("Waiting") else "#69e2c6")
+        self.occupancy.configure(text=f"{sum(bool(row[2]) for row in rows)} / 4")
+        self.stop_button.configure(state="normal" if active else "disabled")
 
     def unlock(self):
         self.update_crew(False)

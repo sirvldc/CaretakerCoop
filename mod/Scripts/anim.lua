@@ -3,9 +3,11 @@
 -- blueprint's variables off its own character; the puppet character runs the
 -- same blueprint, and the states it cannot see without input are written over
 -- it (applyPawn).
+local interact=require("interact")
 local function create()
 local M = {}
 local net, log
+local gestures,gestureAt,puppetRef,fx=nil,-100,nil,{}
 
 local DIR = "/Game/Characters/Mannequins/Animations/"
 local ASSETS = {
@@ -84,14 +86,17 @@ function M.send(pawn, now)
         fwd = ai.GroundSpeedForward or 0, right = ai.GroundSpeedRight or 0, up = ai.GroundSpeedUp or 0,
         flags = flagsOf(ai), ladder = ai.ClimbLadderSpeed or 0,
     }
+    local ok,frame=pcall(interact.sample,pawn,ai,now)
+    if ok then s.frame=frame
+    elseif not M.failed then M.failed=true log("gesture sample: %s",tostring(frame)) end
     local p = lastSent
-    local changed = not p or p.flags ~= s.flags or math.abs(p.fwd - s.fwd) > SPEED_STEP
+    local changed = not p or p.frame~=s.frame or p.flags ~= s.flags or math.abs(p.fwd - s.fwd) > SPEED_STEP
         or math.abs(p.right - s.right) > SPEED_STEP or math.abs(p.up - s.up) > SPEED_STEP
         or math.abs(p.ladder - s.ladder) > SPEED_STEP
     if not changed and now - lastSentAt < KEEPALIVE then return end
     lastSent, lastSentAt = s, now
     net.send("anim", string.format("%.0f", s.fwd), string.format("%.0f", s.right), string.format("%.0f", s.up), s.flags,
-        string.format("%.0f", s.ladder))
+        string.format("%.0f", s.ladder),s.frame)
 end
 
 -- Receiving and playing.
@@ -145,6 +150,7 @@ function M.handle(msg)
         return true
     end
     if msg[1] ~= "anim" then return false end
+    gestures,gestureAt=interact.parse(msg[8]),os.clock()
     if os.clock() - stampedAt < 1 then return true end
     want = {
         fwd = tonumber(msg[3]) or 0, right = tonumber(msg[4]) or 0, up = tonumber(msg[5]) or 0,
@@ -171,7 +177,14 @@ local function writeOverride(ctx)
     pcall(function()
         local x = ctx:get()
         if x:GetAddress() ~= pawnAi then return end
-        for k, v in pairs(override) do x[k] = v end
+        for k,v in pairs(override) do x[k]=v end
+        if gestures and puppetRef and os.clock()-gestureAt<1.6 then
+            local ok,err=pcall(interact.apply,x,puppetRef,gestures)
+            if ok and not M.confirmed and (gestures.hands[1] or gestures.hands[2]) then
+                M.confirmed=true log("remote hand targets applied")
+            end
+            if not ok and not M.writeError then M.writeError=true log("gesture override: %s",tostring(err)) end
+        end
     end)
 end
 
@@ -217,7 +230,7 @@ function M.applyPawn(puppet, vel, delay)
     local ai = puppet.Mesh:GetAnimInstance()
     if not (ai and ai:IsValid()) then return end
     hookPawn()
-    pawnAi = ai:GetAddress()
+    pawnAi,puppetRef=ai:GetAddress(),puppet
     if action and os.clock() - actionAt >= (delay or 0) then
         local m = montage(action)
         if m then
@@ -263,7 +276,18 @@ function M.applyPawn(puppet, vel, delay)
     end
 end
 
+function M.effects(p)
+    local current=gestures and os.clock()-gestureAt<1.6 and gestures or nil
+    if current or fx.c then
+        local before=fx.name
+        interact.show(fx,p,current)
+        if before~=fx.name then log("visual effect %s",fx.name or "stopped") end
+    end
+end
+
 function M.resetPawn()
+    interact.clear(fx)
+    gestures,puppetRef,want=nil,nil,nil
     pawnAi, override, overrideKey, seatedPlaying, action = nil, nil, nil, false, nil
 end
 

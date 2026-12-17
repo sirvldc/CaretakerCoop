@@ -244,7 +244,7 @@ local function backpack()
     if ok and inv and inv:IsValid() then return inv end
 end
 
-local function credit(d)
+local function credit(d,baseline)
     if not lastPack then return end
     local inv=backpack()
     if not inv then return end
@@ -252,11 +252,11 @@ local function credit(d)
     local result={}
     for path,n in pairs(d) do
         if n<0 then
-            local base=lastPack[path] or 0
+            local base=(baseline or lastPack)[path] or 0
             local gain=math.min(-n,(c[path] or 0)-base)
             if gain>0 then
                 result[path]={amount=gain,base=base}
-                lastPack[path]=base+gain
+                lastPack[path]=math.max(lastPack[path] or 0,base+gain)
             end
         end
     end
@@ -280,6 +280,24 @@ local function shortage(msg)
         end
     end
     local failed=apply(inv,reverse)
+    -- If another edit is waiting, its baseline included these disputed
+    -- units. Subtract only the amount actually removed from this pack.
+    local after=counts(inv)
+    for path in pairs(reverse) do
+        local removed=math.max(0,(c[path] or 0)-(after[path] or 0))
+        local floor=row.credit[path].base
+        local function adjust(base)
+            if base and base[path] and base[path]>floor then
+                base[path]=math.max(floor,base[path]-removed)
+            end
+        end
+        adjust(lastPack)
+        for _,k in pairs(known) do adjust(k.pendingBase) end
+        for _,other in pairs(debits) do
+            local claim=other.credit[path]
+            if claim and claim.base>floor then claim.base=math.max(floor,claim.base-removed) end
+        end
+    end
     log("crate conflict %s corrected %s, unresolved %d",tag,encode(reverse),failed)
 end
 
@@ -288,7 +306,8 @@ local function submit(id,k,d)
     requestId=requestId+1
     local tag=net.slot..":"..requestId
     if not net.send("boxd",props.wire(id),encode(d),tag) then return false end
-    local claim=credit(d)
+    local claim=credit(d,k.pendingBase)
+    k.pendingBase=nil
     if claim and next(claim) then debits[tag]={id=props.wire(id),credit=claim,at=now()} end
     k.waiting,k.asked=tag,now()
     return true
@@ -309,6 +328,12 @@ local function watch(id, inv, owner)
     if closed ~= nil and closed ~= k.closed then
         k.closed = closed
         net.send("boxlid", props.wire(id), closed and 1 or 0)
+    end
+    if (k.waiting or k.pending) and not k.pendingBase and lastPack and fingerprint(inv)~=k.fp then
+        -- A second withdrawal may happen before the first receipt. Retain
+        -- its pre-withdrawal counts across subsequent inventory polls.
+        k.pendingBase={}
+        for path,n in pairs(lastPack) do k.pendingBase[path]=n end
     end
     if k.waiting then
         if now()-k.asked > ASK_AGAIN then
@@ -392,7 +417,11 @@ function M.init(netModule, logFn, localPCFn, nowFn, propsModule, host)
 end
 
 function M.releaseSlot(id)
-    for _,k in pairs(known) do if k.seen then k.seen[id]=nil end end
+    for _,k in pairs(known) do
+        if k.seen then k.seen[id]=nil end
+        if k.short then k.short[id]=nil end
+        if id==1 then k.pendingBase=nil end
+    end
     if id==1 then
         debits={}
         for _,k in pairs(known) do
@@ -452,12 +481,17 @@ function M.handle(msg)
         k = { counts = counts(inv), fp = fingerprint(inv), closed = closedOf(owner) }
         known[localId] = k
     end
+    local function replay(tag)
+        local reply=k.short and k.short[net.sender]
+        if reply and reply.tag==tag then net.to(net.sender,"boxshort",id,tag,reply.delta) end
+        sendFull(localId,inv,k,tag)
+    end
     if kind == "boxlid" then
         local closed = msg[4] == "1"
         k.closed = closed
         setLid(owner, closed)
     elseif kind == "boxq" and isHost then
-        sendFull(localId, inv, k, msg[4])
+        replay(msg[4])
     elseif kind == "boxd" and isHost then
         local tag=msg[5]
         local who,serial=(tag or ""):match("^([234]):(%d+)$")
@@ -465,7 +499,7 @@ function M.handle(msg)
             if tonumber(who)~=net.sender or #serial>14 then return true end
             k.seen=k.seen or {}
             if (k.seen[net.sender] or 0)>=tonumber(serial) then
-                sendFull(localId,inv,k,tag)
+                replay(tag)
                 return true
             end
             k.seen[net.sender]=tonumber(serial)
@@ -481,7 +515,13 @@ function M.handle(msg)
                 local taken=(before[path] or 0)-(after[path] or 0)
                 if n<0 and taken < -n then missing[path]=-n-math.max(0,taken) end
             end
-            if next(missing) then net.to(net.sender,"boxshort",id,tag,encode(missing)) end
+            k.short=k.short or {}
+            k.short[net.sender]=nil
+            if next(missing) then
+                local delta=encode(missing)
+                k.short[net.sender]={tag=tag,delta=delta}
+                net.to(net.sender,"boxshort",id,tag,delta)
+            end
         end
         log("lådor: gästen ändrade %s: %s%s", localId, msg[4] or "", short > 0 and (" (" .. short .. " fick inte plats)") or "")
         sendFull(localId, inv, k, msg[5])
@@ -494,6 +534,7 @@ function M.handle(msg)
         local current=counts(inv)
         local target=decode(msg[4])
         local edits,changed=diff(k.counts,current)
+        if not changed then k.pendingBase=nil end
         if changed then
             -- Include edits made between polls or while waiting for our receipt.
             if not submit(localId,k,edits) then return true end

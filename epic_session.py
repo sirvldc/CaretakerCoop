@@ -98,7 +98,7 @@ def run(
                 and proc.poll() is None
             ):
                 pipe.step()
-                stop.wait(0.003)
+                time.sleep(0.0015)
             if proc.poll() != 0:
                 raise RuntimeError("Backup has not authenticated yet")
             for peer in list(pipe.links):
@@ -118,7 +118,7 @@ def run(
                     return
                 raise RuntimeError("The local bridge exited")
             pipe.step()
-            stop.wait(0.003)
+            time.sleep(0.0015)
         # Rust sends its last authenticated handoff or resignation on stop.
         # Keep draining TCP and ticking EOS until those packets leave.
         if migrate and not stop.is_set():

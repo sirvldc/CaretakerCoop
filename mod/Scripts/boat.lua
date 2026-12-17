@@ -1784,6 +1784,8 @@ local function boatUnder(pawn)
     end
 end
 
+M.under=boatUnder
+
 local function setImpart(cm, addr, on)
     if impartFor == addr and impartOn == on then return end
     impartFor, impartOn = addr, on
@@ -1797,6 +1799,11 @@ local function carryAirborne()
     if not (cm and cm:IsValid()) then endCarry() return end
     local mode = cm.MovementMode
     local addr = pawn:GetAddress()
+    if carry.pawn~=addr or M.respawning then
+        endCarry()
+        carry.pawn=addr
+        if M.respawning then return end
+    end
     if mode == MOVE_WALKING then
         local b = boatUnder(pawn)
         setImpart(cm, addr, b == nil)
@@ -1815,6 +1822,12 @@ local function carryAirborne()
     local rel = kml:InverseTransformLocation(old, p)
     if math.abs(rel.X) > CARRY_MAX_DIST or math.abs(rel.Y) > CARRY_MAX_DIST then endCarry() return end
     local dest = kml:TransformLocation(kml:MakeTransform(l, r, one), rel)
+    -- A streamed-in hull or an authority correction can move by kilometres.
+    -- A falling passenger must never inherit that discontinuity.
+    if (dest.X-p.X)^2+(dest.Y-p.Y)^2+(dest.Z-p.Z)^2>350^2 then
+        endCarry()
+        return
+    end
     carry.loc, carry.rot = l, r
     pawn:K2_SetActorLocation(dest, true, {}, false)
     carry.frames = carry.frames + 1

@@ -82,7 +82,7 @@ def wait(test, timeout=22):
             raise errors[0]
         if test():
             return
-        time.sleep(0.025)
+        time.sleep(0.001 if "--timing" in sys.argv else 0.025)
     raise TimeoutError(test.__code__.co_firstlineno)
 
 
@@ -136,8 +136,11 @@ with tempfile.TemporaryDirectory(dir=root / ".local") as tmp:
     def seen(i, msg):
         f = ios[i] / "in.msg"
         if f.exists():
-            batch = f.read_text().splitlines()
-            f.unlink()
+            try:
+                batch = f.read_text().splitlines()
+                f.unlink()
+            except (FileNotFoundError, PermissionError):
+                return False
             received[i].extend(batch)
         return msg in received[i]
 
@@ -168,13 +171,34 @@ with tempfile.TemporaryDirectory(dir=root / ".local") as tmp:
         for i in (1, 3, 4):
             wait(lambda: seen(i, "2|doorpos|11|public"))
             assert seen(i, "2|pinvd|10|copper") == (i == 4)
+        if "--timing" in sys.argv:
+            import statistics
+
+            samples = []
+            for n in range(110):
+                start = time.perf_counter()
+                send(1, f"2|ping|{n+100}|{n}|Host\n")
+                wait(lambda: seen(2, f"1|ping|{n+100}|{n}|Host"))
+                send(2, f"1|pong|{n+100}|{n}|Crew\n")
+                wait(lambda: seen(1, f"2|pong|{n+100}|{n}|Crew"))
+                if n >= 10:
+                    samples.append(1000 * (time.perf_counter() - start))
+            print(
+                f"PASS simulated relay 100 RTTs median {statistics.median(samples):.2f} ms p95 {sorted(samples)[94]:.2f} ms"
+            )
         snapshot = original + secrets.token_bytes(26019)
         (saves(1) / "CC_Checkpoint.sav").write_bytes(snapshot)
-        wait(
-            lambda: all(
-                (ios[i] / "migration.sav").read_bytes() == snapshot for i in [2, 3, 4]
-            )
-        )
+
+        def copies_received():
+            try:
+                return all(
+                    (ios[i] / "migration.sav").read_bytes() == snapshot
+                    for i in (2, 3, 4)
+                )
+            except (FileNotFoundError, PermissionError):
+                return False
+
+        wait(copies_received)
         assert radios[1].full > 0
         assert all(not (d / "transition").exists() for d in ios.values())
         # Drop a guest's virtual stream and replay an old open packet after

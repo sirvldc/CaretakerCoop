@@ -678,6 +678,7 @@ local PLAYER_INVENTORY = 1  -- EVoyageInventoryType::PlayerInventory
 local quietUntil = {}       -- key -> time; a give is on its way, do not ask again yet
 local lastNeed = 0
 local nextRequest, requests, served = 0, {}, {}
+local deliveries={}
 function M.releaseSlot(slot)
     served[slot]=nil
     for key,r in pairs(requests) do
@@ -756,7 +757,7 @@ local function askForMaterials()
     for path, f in pairs(fabs) do
         -- A blueprint from the save is in both games: only the host asks, or
         -- each would ask the other for the same materials.
-        if (quietUntil[f.key] or 0) <= now() and not f.copy and (props.isHost or not f.fromSave) then
+        if not deliveries[f.key] and (quietUntil[f.key] or 0) <= now() and not f.copy and (props.isHost or not f.fromSave) then
             local fab = StaticFindObject(path)
             -- The other player gives only from within GIVE_RANGE, and the
             -- requirement query has an out parameter that UE4SS never frees
@@ -862,6 +863,46 @@ local function giveMaterials(key, partsText, rawText, tag)
     log("bygge: gav %s till den andras blueprint %s", encodeItems(given), key)
 end
 
+-- A validated delivery can arrive while a character is being replaced.
+-- Hold it in this world until the inventory is present. Consume the reply
+-- before AddItems, so a replay cannot spend it twice.
+local function deliver(key)
+    local list=deliveries[key]
+    if list.retry and list.retry>now() then return end
+    list.retry=now()+1
+    local inv=playerInventory()
+    if not inv then return end
+    for i=#list,1,-1 do
+        local e=list[i]
+        local item=StaticFindObject(e.path)
+        if item and item:IsValid() then
+            local before=inv:GetNumItems(item)
+            table.remove(list,i)
+            local ok,err=pcall(function() inv:AddItems({[item]=e.n},true,true,0) end)
+            -- AddItems has no return value. Retry only a measured shortfall.
+            -- If the pack vanished during the call, the outcome is unknown.
+            local read,after=pcall(function() return inv:GetNumItems(item) end)
+            if read and after and after>=before then
+                local remaining=e.n-(after-before)
+                if remaining>0 then
+                    list[#list+1]={path=e.path,n=remaining}
+                    if not list.warned then log("construction pending %s, pack short by %d",key,remaining) end
+                    list.warned=true
+                end
+            else
+                log("construction unconfirmed %s, item %s",key,e.path)
+                list.unconfirmed=true
+            end
+            if not ok then log("construction add failed %s: %s",e.path,tostring(err)) end
+        end
+    end
+    if #list==0 then
+        deliveries[key]=nil
+        quietUntil[key]=now()+4
+        if not list.unconfirmed then log("construction transfer applied %s",key) end
+    end
+end
+
 local function receiveMaterials(key, text, tag)
     local r=requests[key]
     if not r or r.tag~=tag or r.who~=net.sender then return end
@@ -872,20 +913,12 @@ local function receiveMaterials(key, text, tag)
     end
     requests[key]=nil
     if #list==0 then return end
-    local inv = playerInventory()
-    if not inv then log("bygge: hittar inte mitt inventarie för givet material") return end
-    quietUntil[key] = now() + 4
-    for _, e in ipairs(list) do
-        local item = StaticFindObject(e.path)
-        if item and item:IsValid() then
-            local ok, err = pcall(function() inv:AddItems({ [item] = e.n }, true, true, 0) end)
-            if not ok then log("bygge: kunde inte ta emot %s: %s", e.path, tostring(err)) end
-        end
-    end
-    log("bygge: fick %s till blueprint %s", text, key)
+    deliveries[key]=list
+    deliver(key)
 end
 
 function M.tick()
+    for key in pairs(deliveries) do deliver(key) end
     local okL, errL = pcall(sendLooks)
     if not okL and not M.lookReported then M.lookReported = true log("bygge-fel (färg): %s", tostring(errL)) end
     if now() - lastPoll < POLL_SECONDS then return end
@@ -896,7 +929,7 @@ function M.tick()
 end
 
 function M.reset()
-    requests,served,quietUntil,describeTried={},{},{},{}
+    requests,served,quietUntil,describeTried,deliveries={},{},{},{},{}
     lastNeed,lastAsk,lastPoll=-100,-100,-100
     fabs, ghosts, M.firstDone = nil, {}, false
     sentLook = {}

@@ -30,6 +30,7 @@ for name in ("doors ladders questworld quests props drops power prog build boat 
     ordered[#ordered+1]=name
 end
 local inv=require("inv")
+local recovery=require("recovery")
 local function other()
     local p=focus and crew.peers[focus]
     if p and p.actor and p.actor:IsValid() then return p.actor end
@@ -47,10 +48,12 @@ end
 local function dispatch(id,m)
     if m[1]=="joined" then
         log("joined slot %d",id)
+        world.props.catchup(id)
         -- Existing peers still use their aliases when another player joins.
         return
     end
     if m[1]=="left" then
+        world.props.depart(id)
         world.boat.releaseSlot(id)
         world.boxes.releaseSlot(id)
         world.build.releaseSlot(id)
@@ -120,6 +123,7 @@ function S.start(profile,role,printer)
     local function key() return profile end
     inv.init(log,pc,{role=function() return role end,guestKey=key,guestNameKey=function() end,home=key,ownOrigin=function() end},profile,w.props)
     crew.init(slot,log,pc,w.boxes,summon)
+    recovery.init(log,pc)
     w.props.ignoreActor=w.boxes.skip
     for _,name in ipairs({"npc","props","vehicles","power"}) do
         w.boat.addFrame(function() run(name.." frame",w[name].frame) end)
@@ -166,6 +170,7 @@ function S.tick()
         end
     end
     local w=world
+    run("recovery",recovery.tick)
     run("players",crew.tick)
     run("inventory",inv.tick,now())
     run("doors",w.doors.flush)
@@ -176,7 +181,7 @@ function S.tick()
         end
     end
     net.flush()
-    if host and now()>nextSave then nextSave=now()+10 run("checkpoint",save) end
+    if host and not recovery.dead and now()>nextSave then nextSave=now()+10 run("checkpoint",save) end
     if step%40==1 then
         local slots={}
         for id,p in pairs(crew.peers) do

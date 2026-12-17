@@ -193,7 +193,7 @@ local function saveId(actor)
     local pc = actor:GetComponentByClass(StaticFindObject(PERSIST_CLASS))
     if not (pc and pc:IsValid()) then return nil end
     local id = pc.PersistentUniqueId
-    if not id or id == 0 then return nil end
+    if not id or id == 0 then return nil,pc end
     return tostring(id), pc
 end
 
@@ -343,7 +343,8 @@ local function claimForPeer(actor, item, loc)
                 p.loc = StaticFindObject("/Script/Engine.Default__KismetMathLibrary"):TransformLocation(p.boat:GetTransform(), p.rel)
             end
             actor:K2_SetActorLocationAndRotation(p.loc, p.rot, false, {}, true)
-            if id then props.alias(p.peerId, id, pc) end
+            if id then props.alias(p.peerId, id, pc)
+            elseif pc then props.aliasLoose(p.peerId,pc) end
             props.claimedPaths[pathOf(actor)] = true
             -- This game moves the boat: the other froze its drop; this copy
             -- falls and is streamed back until it rests, then welded there.
@@ -703,6 +704,9 @@ end
 
 local function spawnForPeer(msg)
     local peerId, path = msg[3], msg[4]
+    if not peerId or not path or not path:match("^/Game/[%w_/%-]+%.[%w_%-]+$") then return end
+    if props.removed(peerId) or props.alreadyLinked(peerId) then return end
+    for _,pending in ipairs(pendingPeer) do if pending.peerId==peerId then return end end
     local loc = { X = tonumber(msg[5]), Y = tonumber(msg[6]), Z = tonumber(msg[7]) }
     local b = msg[13] and msg[13] ~= "" and require("boat").find(msg[13])
     local rel

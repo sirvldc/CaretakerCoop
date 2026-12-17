@@ -1,18 +1,19 @@
-# CaretakerCoop 0.4.4
+# CaretakerCoop 0.4.5
 
-[**Download the Windows launcher**](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.4/CaretakerCoop-Windows-x64.exe) · [Release files and checksums](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.4) · [Report a bug](https://github.com/sirvldc/CaretakerCoop/issues)
+[**Download the Windows launcher**](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.5/CaretakerCoop-Windows-x64.exe) · [Release files and checksums](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.5) · [Report a bug](https://github.com/sirvldc/CaretakerCoop/issues)
 
 Play with up to three friends online or on a trusted LAN. The launcher includes the Rust networking bridge, Lua mod and UE4SS. No Python, Rust or separate mod loader installation is required. This experimental Windows executable has no Authenticode certificate. Keep your security protections enabled and use a disposable world.
 
 **Experimental four-seat build for The Last Caretaker on Windows x64.** This unofficial mod targets Steam app 1783560, build 27024100, game 0.11.0.655540, Unreal Engine 5.8.2. The launcher checks the Steam build before installation. Read [the test record](TESTING.md) before trusting a world to this build. A full multi-PC playthrough is still outstanding.
 
-## Playing together on 0.4.4
+## Playing together on 0.4.5
 
-Reopen the launcher on every PC before joining. **0.4.2 and 0.4.3 update automatically.** Online discovery separates older builds because the gear, physics and withdrawal messages have changed. Use the same version on LAN too.
+Reopen the launcher on every PC before joining. **Launchers from 0.4.2 through 0.4.4 update automatically.** Online discovery separates versions so everyone uses the same interaction and item messages. Use the same version on LAN too.
 
-- Enter an optional display name before hosting or joining. **F7** toggles the crew compass. It shows each teammate's direction relative to the camera, distance and elevation. The launcher shows seat, name, role, movement updates per second, ping and jitter. Ping includes both games and the network. A linked player may still be loading.
-- Remote players mirror supported equipped tools and cable ends. Their capsules block pawns and physics bodies. Fast throws use local gravity and collision before the landing is synchronized. Contact can still differ between machines.
-- Checkpoint and respawn guards filter temporary removals. During a session the mod rechecks matching anonymous loot crates close to their scrap position. This history is bounded and clears on a world restart.
+- Enter an optional display name before hosting or joining. Teammate names and distances appear by default, even through walls. Off-screen markers show direction and elevation. **F7** hides or shows the markers for this session. The launcher shows seat, name, role, movement updates per second, ping and jitter. Ping includes both games and the network. A linked player may still be loading.
+- Remote players mirror supported equipped tools, hand targets, cable ends and some grinding effects. Effects depend on which assets are loaded. Their capsules block pawns and physics bodies. Fast throws use local gravity and collision before the landing is synchronized. Contact can still differ between machines.
+- Checkpoint and respawn guards filter temporary removals. During a session the host shares recent scrap locations with late joiners. Only matching anonymous loot near the recorded location is eligible for cleanup. This history is bounded and clears on a world restart.
+- At the death screen, **F6** requests an experimental revive at a recent walking position in the same world. Deck locations follow the current hull. If there is no safe loaded floor or headroom, recovery leaves the death screen open. This does not change the normal load buttons.
 - Every 15 seconds players share completed quests and confirmed steps on active quests. A delayed quest waits for the local journal.
 - Crate and backpack edits wait for a receipt. A refresh arriving between polls preserves the player's change. The host corrects a contested withdrawal when the surplus is still identifiable in the guest backpack. Wait for the count to settle before spending, moving or dropping those items.
 - A driver keeps control when another seat sends a competing pose. A disconnected driver releases the helm. Give the boat a moment to settle before taking over.
@@ -20,7 +21,7 @@ Reopen the launcher on every PC before joining. **0.4.2 and 0.4.3 update automat
 
 ## Automatic updates
 
-**Using 0.4.1 or earlier?** Download 0.4.4 once. Keep opening that EXE or the extracted portable launcher. Both official builds check this project's GitHub releases at startup, including prereleases with a signed update manifest. No GitHub login is needed. The version shown in the launcher is the version actually running.
+**Using 0.4.1 or earlier?** Download 0.4.5 once. Keep opening that EXE or the extracted portable launcher. Both official builds check this project's GitHub releases at startup, including prereleases with a signed update manifest. No GitHub login is needed. The version shown in the launcher is the version actually running.
 
 When an update is available, the launcher downloads it, verifies its signature and SHA-256 digest, runs a local self-test and opens the new version automatically. Active games and networking workers never start the updater. If the check or download fails, the launcher uses the last verified local copy or the original installation. Try again by reopening the launcher.
 
@@ -30,7 +31,7 @@ Updates live in `%LOCALAPPDATA%\CaretakerCoop\Updates`. The original EXE or ZIP 
 
 ## Play over the internet
 
-1. With Voyage closed, each player runs the [Windows launcher](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.4/CaretakerCoop-Windows-x64.exe). Leave **Online** and **Public** checked. The launcher downloads and verifies the [Epic runtime](EPIC.md) on first use and signs in with a device identity. No Developer Portal setup, password, invite code or port forwarding is required.
+1. With Voyage closed, each player runs the [Windows launcher](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.5/CaretakerCoop-Windows-x64.exe). Leave **Online** and **Public** checked. The launcher downloads and verifies the [Epic runtime](EPIC.md) on first use and signs in with a device identity. No Developer Portal setup, password, invite code or port forwarding is required.
 2. **Host** selects a disposable world save, enters a recognizable game name and clicks **Host public game**. Avoid account files. Anyone who finds the listing can join, receive a copy of the world including its metadata and change shared state. Leave personal information out of game names.
 3. **Join** automatically searches for games. Select your host and click **Join game**. The host assigns a seat. If the game is new, give Epic a few seconds or click **Refresh**. A full or offline game can remain listed temporarily. Only load worlds from hosts you trust. Names are not unique.
 4. Review the game's mod notice and leave the launcher running. Keep **Auto migration** enabled for checkpoint recovery. A promoted guest hosts publicly under the same game name with a new owner ID. The game restarts and unsaved changes can be lost.

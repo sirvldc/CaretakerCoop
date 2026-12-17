@@ -1,17 +1,17 @@
--- GPL-3.0. Screen-space crew compass using the game's floating text widget.
+-- GPL-3.0. Viewport nameplates use no depth test or visibility trace.
 local M={}
 local log,pc,enabled,last=nil,nil,true,-100
 local widgetClass="/Game/UI/Game/HUD/BP_FloatingTextWidget_Default.BP_FloatingTextWidget_Default_C"
 local function valid(x) return x and x:IsValid() end
 
 function M.init(printer,controller)
-    log,pc=printer,controller
+    log,pc,enabled,last=printer,controller,true,-100
     if Key and Key.F7 then RegisterKeyBind(Key.F7,function() enabled=not enabled end) end
 end
 
 function M.remove(p)
     if p.marker then pcall(function() p.marker:RemoveFromParent() end) end
-    p.marker,p.caption=nil,nil
+    p.marker,p.caption,p.x,p.y=nil,nil,nil,nil
 end
 
 function M.bearing(origin,target,yaw)
@@ -23,11 +23,63 @@ function M.bearing(origin,target,yaw)
     return string.format("%s   %.0fm%s",dir,math.sqrt(x*x+y*y+z*z)/100,height)
 end
 
-local function draw(controller,p,row)
+-- Project in logical UMG coordinates so resolution scaling is applied once.
+-- Return a compass row for a teammate behind the camera or outside the view.
+function M.project(controller,target)
+    local lib=StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary")
+    local size=lib:GetViewportSize(controller)
+    local scale=lib:GetViewportScale(controller)
+    if not size or not scale or scale<=0 then return end
+    local width,height=size.X/scale,size.Y/scale
+    local out={}
+    local visible=lib:ProjectWorldLocationToWidgetPosition(controller,
+        {X=target.X,Y=target.Y,Z=target.Z+115},out,true)
+    if not visible then return end
+    local point=out.ScreenPosition or out
+    if not point.X or not point.Y then error("missing UMG screen position") end
+    if point.X<0 or point.X>width or point.Y>height then return end
+    if point.Y<0 then
+        -- A nearby head can be just above the viewport. Keep its label
+        -- pinned above the torso while the teammate is still on-screen.
+        local body={}
+        if not lib:ProjectWorldLocationToWidgetPosition(controller,target,body,true) then return end
+        body=body.ScreenPosition or body
+        if not body.Y or body.Y<0 then return end
+    end
+    return math.max(150,math.min(width-150,point.X)),math.max(52,math.min(height-60,point.Y-38)),height
+end
+
+local function draw(controller,p,row,placed)
     local camera=controller.PlayerCameraManager
     local location=camera:GetCameraLocation()
-    local text=string.format("P%d  %s   /   %s",p.id,p.name,
-        M.bearing(location,p.actor:K2_GetActorLocation(),camera:GetCameraRotation().Yaw))
+    local target=p.actor:K2_GetActorLocation()
+    local ok,x,y,height=pcall(M.project,controller,target)
+    local text
+    if not ok then
+        if not p.projectionError then log("marker projection: %s",tostring(x)) p.projectionError=true end
+        x=nil
+    end
+    if x then
+        local d=math.sqrt((target.X-location.X)^2+(target.Y-location.Y)^2+(target.Z-location.Z)^2)
+        text=string.format("P%d   %s   /   %.0f m",p.id,p.name,d/100)
+        if not p.projected then log("crew nameplate P%d projected",p.id) p.projected=true end
+    else
+        x,y=0,58+row*36
+        text=string.format("P%d   %s   /   %s",p.id,p.name,M.bearing(location,target,camera:GetCameraRotation().Yaw))
+    end
+    local centered=x==0
+    for _=1,3 do
+        local conflict=false
+        for _,pt in ipairs(placed) do
+            if (centered or pt.centered or math.abs(pt.x-x)<260) and math.abs(pt.y-y)<35 then
+                conflict=true
+                break
+            end
+        end
+        if not conflict then break end
+        y=y+((height and y>height-126) and -36 or 36)
+    end
+    placed[#placed+1]={x=x,y=y,centered=centered}
     local w=p.marker
     if not valid(w) then
         local lib=StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
@@ -35,9 +87,9 @@ local function draw(controller,p,row)
         if not valid(cls) then return end
         w=lib:Create(controller,cls,controller)
         if not valid(w) then return end
-        p.marker=w
+        p.marker,p.x,p.y,p.caption=w,nil,nil,nil
         w.bAutoReveal,w.bAutoHide=false,false
-        w:AddToViewport(20)
+        w:AddToViewport(90)
         w:StopAllAnimations()
         w:SetVisibility(3) -- visible, no hit testing
         w:SetRenderOpacity(1)
@@ -45,13 +97,13 @@ local function draw(controller,p,row)
         w:SetDesiredSizeInViewport({X=560,Y=38})
         if valid(w.MainImage) then w.MainImage:SetVisibility(1) end
         if valid(w.SecondaryTextTB) then w.SecondaryTextTB:SetVisibility(1) end
-        log("crew compass active for P%d",p.id)
+        log("crew marker active for P%d",p.id)
     end
-    if p.row~=row or not p.caption then
-        -- SetPositionInViewport resets the anchors to top-left.
-        w:SetPositionInViewport({X=0,Y=60+row*34},false)
-        w:SetAnchorsInViewport({Minimum={X=.5,Y=0},Maximum={X=.5,Y=0}})
-        p.row=row
+    x,y=math.floor(x+.5),math.floor(y+.5)
+    if p.x~=x or p.y~=y then
+        w:SetPositionInViewport({X=x,Y=y},false)
+        if centered then w:SetAnchorsInViewport({Minimum={X=.5,Y=0},Maximum={X=.5,Y=0}}) end
+        p.x,p.y=x,y
     end
     if p.caption~=text then
         w:SetText(FText(text))
@@ -60,14 +112,14 @@ local function draw(controller,p,row)
 end
 
 function M.tick(t,peers)
-    if t-last<.15 then return end
+    if t-last<.035 then return end
     last=t
-    local row=0
+    local row,placed=0,{}
     for i=1,4 do
         local p=peers[i]
         if p then
             if enabled and p.last and t-p.last<4 and valid(p.actor) then
-                local ok,err=pcall(draw,pc(),p,row)
+                local ok,err=pcall(draw,pc(),p,row,placed)
                 if not ok and not p.hudError then
                     log("crew compass P%d: %s",i,tostring(err))
                     p.hudError=true

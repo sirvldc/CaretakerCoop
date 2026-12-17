@@ -71,11 +71,13 @@ class Peer:
         import math
 
         angle = math.radians(float(yaw))
+        # Move behind scenery for a portion of the run to exercise the HUD.
+        distance = 2200 if 45 <= elapsed % 70 < 57 else 270
         emit(
             0,
             "pos",
-            float(x) + 52 * math.cos(angle) - 49 * math.sin(angle),
-            float(y) + 52 * math.sin(angle) + 49 * math.cos(angle),
+            float(x) + distance * math.cos(angle) - 49 * math.sin(angle),
+            float(y) + distance * math.sin(angle) + 49 * math.cos(angle),
             z,
             float(yaw) + 180,
             deck,
@@ -119,6 +121,21 @@ class Peer:
         if deck and elapsed > 39 and "scrap" not in self.steps:
             emit(0, "gone", "g1999001")
             self.steps.add("scrap")
+        if int(elapsed * 5) != getattr(self, "pose_tick", None):
+            self.pose_tick = int(elapsed * 5)
+            effect = "NS_Dismantle_Grind_Sparks" if int(elapsed) % 10 < 5 else "-"
+            emit(
+                0,
+                "anim",
+                0,
+                0,
+                0,
+                "-",
+                0,
+                "0,0,0.5,-25,1;w,53,-20,35,0,0,0,1;w,59,15,32,0,0,0,1;-;-;w,70,0,40;"
+                + effect
+                + ";w,62,12,35",
+            )
         if self.token:
             emit(1, "pong", self.token, "Deckhand")
             self.token = None
@@ -192,6 +209,16 @@ def verify_sync(base):
     assert len(done) == 3 and not any("Vessel_of_Tomorrow" in name for name in done)
     assert sum(m.endswith("|DA_Quest_Main_NEW_Rags_to_Riches|1") for m in lines) >= 2
     log = (base / "result.log").read_text(errors="replace")
+    for event in (
+        "crew nameplate P2 projected",
+        "remote hand targets applied",
+        "visual effect NS_Dismantle_Grind_Sparks",
+        "visual effect stopped",
+        "recovery: recorded grounded",
+    ):
+        assert event in log, event
+    for error in ("gesture override:", "gesture sample:", "gesture effect:", "marker projection:"):
+        assert error not in log, error
     assert log.count("Rags_to_Riches task 1 requested: true") == 1
     assert "questtask=2" in log and "givemat=1" in log and "pinvd=2" in log
     assert "inga uppdateringar" in log and "checkpoint request true" in log

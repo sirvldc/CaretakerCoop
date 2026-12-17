@@ -24,6 +24,15 @@ Place the distribution's `ue.zip` next to `launcher.py` for offline loader tests
 
 The ordinary build is for developers. See [EPIC.md](EPIC.md) for the distribution build and opt-in online commands.
 
+## Teammate names and gameplay in 0.4.5 on 2026-12-17
+
+- One Steam client and a scripted peer ran on a disposable checkpoint. Before pressing F7, the name Deckhand appeared through the cabin wall at 3 m and 21 m. The game applied hand targets, started and stopped the requested grinding effect, attached a tool and an electrical socket, and recorded a grounded deck position. These checks cover receipt of scripted poses. Confirm real tool use, cable motions and wall visibility across two PCs.
+- The same run exercised a guest debit and credit, quest progress, an anchored helm handoff and timeout, crate flight, landing and scrap, and a matching F8 checkpoint. The seven original save and Steam metadata hashes matched afterward.
+- In a separate disposable Steam world, a temporary local fixture set the test character to zero health. F6 at the death screen restored 10 HP, walking mode and camera control on the anchored deck without reloading. Input changed the recorded position and the guest received the next checkpoint. The fixture is excluded from distribution. Recovery at sea and death on a moving hull still need live testing.
+- Four bridge processes with simulated game inventories reproduced a race where three guests each kept three extra units after two withdrawals while the host emptied the stack. Five consecutive runs of the corrected test conserved inventory. The Lua suite also checks a partially accepted construction delivery, a missing backpack, a moving deck, missing hull, duplicate scrap and rejoin, early landing, obstructed respawn and default-on markers.
+- Run `python tests/epic_local.py path/to/caretaker-coop.exe --timing` to sample 100 round trips after ten warmups. One same-PC comparison using the simulated ordered relay measured 48.90 ms median and 78.88 ms p95 with the 0.4.4 worker, then 12.69 ms and 20.44 ms with shorter sleeps. Later runs reached 25.54 ms median. The measurement excludes Voyage and internet routing. Actual gameplay ping includes both.
+- For local diagnostics, run `python tools/watch_session.py "path/to/Voyage/Binaries/Win64" .local/watch --hours 1`. It copies mod log lines and records numerical seat metrics. Keep logs private because they can include local paths. Create an empty `stop` file in the output directory to end capture early.
+
 ## Crew, physics and withdrawals in 0.4.4 on 2026-12-17
 
 - Run `python tests/latency.py path/to/caretaker-coop.exe` for the encrypted loopback benchmark. With ten warmups and 100 round trips per binary, 0.4.3 measured 25.63 ms median and 32.34 ms p95. The Windows notification build measured 8.35 ms median and 13.14 ms p95. The benchmark includes file exchange and excludes Voyage, rendering, Epic and the internet.

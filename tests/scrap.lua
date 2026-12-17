@@ -30,7 +30,10 @@ function FindAllOf(name) if name==class then return actors end return {} end
 function RegisterEndPlayPreHook(fn) callback=fn end
 package.loaded.persist={destroy=function(a) a.dead=true return "test" end}
 local props=require("props")
-props.init({send=function(...) sent[#sent+1]={...} end},function(fmt,...)
+local delivered={}
+local net={send=function(...) sent[#sent+1]={...} end,
+    to=function(...)delivered[#delivered+1]={...}return true end}
+props.init(net,function(fmt,...)
     assert(not fmt:find("endplay%-fel"),tostring(...))
 end,function()return {Pawn=pawn}end,function()return t end)
 props.arm()
@@ -64,3 +67,34 @@ local reloaded=crate(191)
 t=t+5
 props.recheck()
 assert(reloaded.dead and not neighbour.dead and not dropped.dead)
+
+local scrap="DA_ItemLoot_Trash_Metal_Cylinder_03"
+local m={"gone","3","0","@"..class.."@"..scrap,"500","0","0"}
+props.handle(m)
+local metal=crate(504)
+metal.CurrentVisualizeItem=obj(scrap)
+local other=crate(500)
+props.respawning()
+teardown(other)
+assert(#sent==1,"death cleanup sent as scrap")
+t=t+6
+props.isHost=true
+props.catchup(4)
+props.recheck()
+assert(metal.dead and not other.dead)
+assert(#delivered==3 and delivered[3][1]==4 and delivered[3][4]==m[4],"late guest did not receive markers")
+
+assert(delivered[3][8]=="history")
+local history=crate(905)
+local record={"gone","4","0","@"..class.."@"..item,"900","0","0","history"}
+net.sender=3
+props.handle(record)
+t=t+5
+props.recheck()
+assert(not history.dead)
+net.sender=1
+props.handle(record)
+assert(not history.dead,"history performed immediate world scan")
+t=t+5
+props.recheck()
+assert(history.dead and not dropped.dead)

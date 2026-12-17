@@ -11,7 +11,7 @@ local anim = require("anim")
 local alive = require("alive")
 local net, log, localPC, now, puppetFn
 
-local POLL_SECONDS, KEEPALIVE = 0.20, 4
+local POLL_SECONDS, KEEPALIVE = 0.12, 2
 -- The crowbar is always there but hidden until held; visible it is sent.
 local FIXED = { CharacterMesh0 = true, SK_Head = true, SK_LeftArm = true, SK_RightArm = true, SK_Foot = true }
 local KML = "/Script/Engine.Default__KismetMathLibrary"
@@ -153,6 +153,7 @@ local function ownList()
     return table.concat(out, ";")
 end
 
+local nextRetry=0
 local function removeAdded(path)
     local c = StaticFindObject(path)
     if c and c:IsValid() then pcall(function() c:K2_DestroyComponent(c) end) end
@@ -221,7 +222,13 @@ function M.show()
     local puppet = puppetFn()
     if not (wanted and puppet and puppet:IsValid()) then return end
     local addr = puppet:GetAddress()
-    if shownFor == addr and shownList == wanted then return end
+    if shownFor == addr and shownList == wanted then
+        if now()<nextRetry then return end
+        for key,path in pairs(added) do
+            if path and not alive.of(StaticFindObject(path)) then added[key]=false end
+        end
+    end
+    nextRetry=now()+2
     if shownFor ~= addr then added = {} end
     shownFor, shownList = addr, wanted
     -- Only what changed is swapped: rebuilding everything each time flickered.
@@ -268,7 +275,9 @@ function M.handle(msg)
         if #entries>=24 then break end
         if parse(entry) then entries[#entries+1]=entry end
     end
-    wanted=table.concat(entries,";")
+    local nextList=table.concat(entries,";")
+    if nextList~=wanted then log("equipment update: %d meshes",#entries) end
+    wanted=nextList
     return true
 end
 

@@ -142,7 +142,22 @@ if regression then
         net.sender=3
         b.handle({"givemat","10","22","/Game/I.I=4",r[6]})
         assert(counts==10,"wrong donor or excess")
+        local inventory=pc.GetInventoryComponent
+        pc.GetInventoryComponent=function()return nil end
         b.handle(answer)
+        b.handle(answer)
+        assert(counts==10,"credited non-existent pack")
+        pc.GetInventoryComponent=inventory
+        local add=inv.AddItems
+        inv.AddItems=function(_,items)counts=counts+math.min(1,items[item]) end
+        t=t+2
+        b.tick()
+        b.tick()
+        assert(counts==11,"partial pack or retry backoff")
+        b.handle(answer)
+        inv.AddItems=add
+        t=t+2
+        b.tick()
         b.handle(answer)
         assert(counts==13,"failed or replayed valid transfer")
         props.isHost=false

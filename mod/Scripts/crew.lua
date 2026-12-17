@@ -6,7 +6,7 @@ local anim=require("anim")
 local gear=require("gear")
 local hud=require("hud")
 local M={peers={}}
-local pc,log,mine,boxes
+local pc,log,mine,boxes,body,lastPoseSent
 local function valid(a) return a and a:IsValid() end
 local function spawn()
     local body=pc().Pawn
@@ -34,6 +34,10 @@ local function spawn()
     a.RootComponent:SetCollisionResponseToChannel(5,2)
     a.RootComponent:SetGenerateOverlapEvents(false)
     a.Mesh:SetCollisionEnabled(0)
+    -- Only the root represents the peer. The extra climbing cylinder can
+    -- otherwise push against a hull even when the mesh ignores it.
+    pcall(function() a.CollisionCylinderPhysical:SetCollisionEnabled(0) end)
+    pcall(function() a.Mesh:SetOwnerNoSee(false) a.Mesh:SetOnlyOwnerSee(false) end)
     return a
 end
 function M.init(slot,printer,controller,containers,console)
@@ -43,6 +47,7 @@ function M.init(slot,printer,controller,containers,console)
     hud.init(log,pc)
     M.name=net.nickname or ("Caretaker "..slot)
     M.peers={}
+    body,lastPoseSent,M.paused=nil,nil,false
     for i=1,4 do
         if i~=mine then
             local p={id=i,anim=anim.create(),inv=require("peerinv").create(),history={}}
@@ -85,6 +90,7 @@ local function remove(p)
     p.name="Caretaker "..p.id
     if valid(p.actor) then p.actor:K2_DestroyActor() end
     p.actor,p.history,p.last=nil,{},nil
+    p.shown,p.offset,p.stamp,p.playhead,p.paused,p.ladder,p.drawn=nil,nil,nil,nil,nil,nil,nil
 end
 function M.receive(id,m)
     local p=M.peers[id]
@@ -115,10 +121,30 @@ function M.receive(id,m)
                  t=t,seq=tonumber(m[2]),deck=m[7]}
         if not (q.x and q.y and q.z and q.yaw and q.seq) then return true end
         if h[#h] and h[#h].seq>=q.seq then return true end
+        for _,n in ipairs({q.x,q.y,q.z,q.yaw}) do if n~=n or math.abs(n)>1e8 then return true end end
+        local stamp=tonumber(m[8])
+        local flags=m[9] or ""
+        q.water=flags:find("W",1,true)~=nil
+        q.ladder=flags:find("L",1,true)~=nil
+        q.paused=flags:find("P",1,true)~=nil
+        if stamp and stamp>=0 and stamp<1e8 then
+            local offset=t-stamp
+            if not p.stamp or stamp<p.stamp or stamp-p.stamp>1 or math.abs(offset-p.offset)>1 then
+                p.offset,p.shown,p.playhead=offset,nil,nil
+                h={} p.history=h
+            end
+            p.offset=math.min(offset,p.offset+.0001)
+            p.stamp=stamp
+            q.t=stamp
+        end
+        if p.paused~=q.paused and (q.paused or p.paused) then
+            log("seat %d menu %s",id,q.paused and "open" or "closed")
+        end
+        p.paused=q.paused
         p.last=t
         p.updates=(p.updates or 0)+1
         h[#h+1]=q
-        if #h>8 then table.remove(h,1) end
+        if #h>14 then table.remove(h,1) end
         return true
     end
     return p.anim.handle(m) or p.inv.handle(m)
@@ -126,15 +152,38 @@ end
 function M.sample(h,t)
     while #h>2 and h[2].t<=t do table.remove(h,1) end
     local a,b=h[1],h[2]
-    if not b or a.deck~=b.deck or b.t-a.t>0.5 or math.abs(b.x-a.x)+math.abs(b.y-a.y)+math.abs(b.z-a.z)>2000 then return b or a end
+    if not b then return a end
+    if a.deck~=b.deck or b.t-a.t>0.5 or math.abs(b.x-a.x)+math.abs(b.y-a.y)+math.abs(b.z-a.z)>2000 then
+        return t>=b.t and b or a
+    end
     local f=math.max(0,math.min(1,(t-a.t)/math.max(.001,b.t-a.t)))
     return {x=a.x+(b.x-a.x)*f,y=a.y+(b.y-a.y)*f,z=a.z+(b.z-a.z)*f,
-        yaw=a.yaw+((b.yaw-a.yaw+180)%360-180)*f,deck=a.deck}
+        yaw=a.yaw+((b.yaw-a.yaw+180)%360-180)*f,deck=a.deck,
+        water=b.water,ladder=b.ladder,paused=b.paused}
+end
+function M.smooth(p,q,t)
+    local prev=p.shown
+    local dt=t-(p.drawn or t)
+    p.drawn=t
+    local out={x=q.x,y=q.y,z=q.z,yaw=q.yaw,deck=q.deck}
+    if prev and prev.deck==q.deck and dt>=0 and dt<.25 and
+        (q.x-prev.x)^2+(q.y-prev.y)^2+(q.z-prev.z)^2<400^2 then
+        local blend=1-math.exp(-dt/.026)
+        out.x=prev.x+(q.x-prev.x)*blend
+        out.y=prev.y+(q.y-prev.y)*blend
+        local vertical=q.water and not q.ladder and math.abs(q.z-prev.z)<60 and .085 or .026
+        out.z=prev.z+(q.z-prev.z)*(1-math.exp(-dt/vertical))
+        out.yaw=prev.yaw+((q.yaw-prev.yaw+180)%360-180)*blend
+    end
+    p.shown=out
+    return out
 end
 local function place(p,t)
-    local delay=math.min(.10,.038+(p.jitter or 0)/1000)
-    local q=M.sample(p.history,t-delay)
-    local loc,rot={X=q.x,Y=q.y,Z=q.z},Rot(0,q.yaw,0)
+    local delay=math.min(.112,.052+(p.jitter or 0)*.00075)
+    p.playhead=math.max(p.playhead or -math.huge,t-(p.offset or 0)-delay)
+    local q=M.sample(p.history,p.playhead)
+    local shown=M.smooth(p,q,t)
+    local loc,rot={X=shown.x,Y=shown.y,Z=shown.z},Rot(0,shown.yaw,0)
     if q.deck and q.deck~="" then
         local a=boat.find(q.deck)
         if not valid(a) then return end
@@ -143,25 +192,66 @@ local function place(p,t)
         rot=mathlib:ComposeRotators(rot,a:K2_GetActorRotation())
     end
     boat.moveActor(p.actor,loc,rot)
-    p.anim.applyPawn(p.actor,nil,delay)
+    if p.ladder~=q.ladder or t-(p.visibilityAt or -100)>1 then
+        p.visibilityAt=t
+        p.actor:SetActorHiddenInGame(false)
+        p.actor.Mesh:SetVisibility(true,false)
+        p.actor.Mesh:SetHiddenInGame(false,false)
+        if p.ladder~=q.ladder then
+            if q.ladder or p.ladder then log("seat %d ladder %s",p.id,tostring(q.ladder)) end
+            p.ladder=q.ladder
+            p.actor.RootComponent:SetCollisionEnabled(q.ladder and 1 or 3)
+        end
+    end
+    p.anim.applyPawn(p.actor,q.paused and {fwd=0,right=0,up=0} or nil,delay,q.ladder)
 end
 function M.frame()
-    local t=os.clock()
+    local t=boat.frameNow()
     for _,p in pairs(M.peers) do
         if p.last and valid(p.actor) then place(p,t) end
     end
+    hud.tick(t,M.peers)
 end
-local body
 local function send()
-    local a=pc().Pawn
+    local controller=pc()
+    local a=controller.Pawn
+    local okPause,paused=pcall(function() return U.GetGameplayStatics():IsGamePaused(controller) end)
+    local t=os.clock()
+    if okPause and paused then
+        if not M.paused then log("menu open, holding last pose") end
+        M.paused=true
+        M.resumeAt=t+.15
+    elseif M.paused and t>=M.resumeAt then
+        M.paused=false
+        log("menu closed, resuming movement")
+    end
+    if M.paused then
+        local s=lastPoseSent
+        if s then net.send("pos",s[1],s[2],s[3],s[4],s[5],string.format("%.3f",t),s[6].."P") end
+        return
+    end
     if not valid(a) then return end
     if a:IsA(StaticFindObject("/Script/Engine.Character")) then body=a end
     if not valid(body) then body=a end
     local loc,r=body:K2_GetActorLocation(),body:K2_GetActorRotation()
+    local flags=""
+    pcall(function()
+        local ai=body.Mesh:GetAnimInstance()
+        if ai.IsSwimming or ai.IsDiving then flags="W" end
+        if ai.IsClimbingLadder or ai.IsUsingLadder then flags="L" end
+    end)
     local deck=""
     local ok,key,rel,rot=pcall(function()
         -- A passenger may be standing on a build attached to the deck.
         local b=boat.under(body)
+        if not valid(b) and flags=="L" then
+            local parent=body:GetAttachParentActor()
+            for _=1,5 do
+                if not valid(parent) then break end
+                if boat.isBoat(parent) then b=parent break end
+                parent=parent:GetAttachParentActor()
+            end
+        end
         if not valid(b) then return end
         local key=boat.keyOf(b)
         local listed=boat.find(key)
@@ -170,7 +260,9 @@ local function send()
         end
     end)
     if ok and key then deck,loc,r=key,rel,{Yaw=rot} end
-    net.send("pos",string.format("%.1f",loc.X),string.format("%.1f",loc.Y),string.format("%.1f",loc.Z),string.format("%.2f",r.Yaw),deck)
+    local s={string.format("%.1f",loc.X),string.format("%.1f",loc.Y),string.format("%.1f",loc.Z),string.format("%.2f",r.Yaw),deck,flags}
+    lastPoseSent=s
+    net.send("pos",s[1],s[2],s[3],s[4],s[5],string.format("%.3f",t),flags)
     if body:IsA(StaticFindObject("/Script/Engine.Character")) then anim.send(body,os.clock()) end
 end
 local lastStats,serial,lastPose=-100,0,-100
@@ -220,7 +312,6 @@ function M.tick()
         net.stats(stats)
     end
     M.frame()
-    hud.tick(t,M.peers)
 end
 return M
 

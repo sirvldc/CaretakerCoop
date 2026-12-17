@@ -20,6 +20,24 @@ def release(v, draft=False):
 
 
 class Versions(unittest.TestCase):
+    def test_temporary_windows_lock(self):
+        locked = PermissionError("locked")
+        locked.winerror = 32
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp).resolve()
+            with patch.object(Path, "rename", side_effect=[locked, None]) as rename, patch.object(
+                u, "matches", return_value=True
+            ) as check, patch.object(u.time, "sleep"):
+                u.activate(stage, stage.parent / "release", {})
+                self.assertEqual(rename.call_count, 2)
+                check.assert_called_once_with(stage / u.EXE, {})
+            with patch.object(Path, "rename", side_effect=locked) as rename, patch.object(
+                u, "matches", return_value=False
+            ), patch.object(u.time, "sleep"):
+                with self.assertRaises(ValueError):
+                    u.activate(stage, stage.parent / "release", {})
+                self.assertEqual(rename.call_count, 1)
+
     def test_numeric_and_prereleases(self):
         items = [release(v) for v in ("0.10.2", "0.9.9", "0.99.0-test", "../1.0.0")]
         items.append(release("8.0.0", True))

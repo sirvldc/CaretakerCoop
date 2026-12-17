@@ -265,6 +265,8 @@ class Radio:
         self.platform = self.notifications = self.expire = None
         self.established = None
         self.relay_peers = set()
+        self.direct_peers = set()
+        self.allow_direct = False
         self.entry = self.entry_notify = self.rooms = None
         self.callbacks = []
         self.remote_ids = {}
@@ -275,7 +277,7 @@ class Radio:
     def initialize(self):
         checked(
             self.sdk.Initialize(
-                ref(Init(5, None, None, None, b"CaretakerCoop", b"0.4.5"))
+                ref(Init(5, None, None, None, b"CaretakerCoop", b"0.4.6"))
             ),
             "initialize",
         )
@@ -343,7 +345,7 @@ class Radio:
         if not self.connect or not self.p2p:
             raise RuntimeError("Epic interfaces unavailable")
         checked(
-            self.sdk.P2P_SetRelayControl(self.p2p, ref(Relay(1, 2))), "force relays"
+            self.sdk.P2P_SetRelayControl(self.p2p, ref(Relay(1, 1 if self.allow_direct else 2))), "set relay policy"
         )
         model = b"Linux PC" if sys.platform == "linux" else b"Windows PC"
         result = self.wait("CreateDeviceId", Device(1, model), Result)
@@ -362,9 +364,15 @@ class Radio:
         def established(ptr):
             try:
                 event = ptr.contents
-                if event.network != 2:
-                    raise RuntimeError("Epic did not establish a relayed connection")
-                self.relay_peers.add(self.name(event.remote))
+                peer = self.name(event.remote)
+                if event.network == 1 and self.allow_direct:
+                    self.direct_peers.add(peer)
+                    self.relay_peers.discard(peer)
+                elif event.network == 2:
+                    self.relay_peers.add(peer)
+                    self.direct_peers.discard(peer)
+                else:
+                    raise RuntimeError("Epic connection did not match the selected route policy")
             except Exception as exc:
                 self.err = exc
 

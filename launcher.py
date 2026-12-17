@@ -19,7 +19,7 @@ if not BRIDGE.exists():
 DATA = Path(os.environ["USERPROFILE"]) / "AppData/Local"
 PROFILES = DATA / "CaretakerCoop"
 SINGLE = DATA / "Voyage/Saved"
-VERSION = "27024100"
+VERSION = "27464364"
 URL = "https://github.com/UE4SS-RE/RE-UE4SS/releases/download/v4.0.0/zDEV-UE4SS_v4.0.0.zip"
 ZIP_HASH = "02401c207b8fecfa0f38e8bf4df1d83ee87d7e190af2f02ca5d4bc7cd7c2ef8c"
 PROXY = "21fafb3e49958e2b16721d57d5c1af3efcaaaE6d91a430bb6124a67e80f5fb42".lower()
@@ -179,25 +179,36 @@ def move_loader(src, dst):
 
 
 UPGRADES = {
+    "interact.lua": {
+        "6b8d317fc8107cbb4930ed66b4e856a770c9c2696b03c181520f2a74a8b20b17",
+    },
+    "hud.lua": {
+        "edc5cac1901b20ce7e9afcf1df3f55651068ff88acfca4af52561bd6548ee7fa",
+        "46387945dbf86fb6107ce07daff9ab015b1e1831f3de292d4ce066a9a58ef560",
+    },
     "gear.lua": {
         "d829f9ef0c25f01a95d57e9eed69dd8ab63f2a2cdec564bb99cbf4e5c8647b0f",
     },
     "drops.lua": {
+        "de93ddca6eafac5d425112ac3f4d07a30c1be731bdae578486f7d677fe5982ed",
         "31991154d53d490660f45f45743c4e44ee502f2295d3947c6be17e2e477e6a3f",
     },
     "anim.lua": {
+        "a46edb89901ed73176e40879a1b603c33cbbd8f73b3e3f3ac15f6289cfee8970",
         "b179d4dc8e7afab3784eb756febb3b8e48ad5b2ab936e53e40d837ba7623d647",
     },
     "props.lua": {
+        "13e96ecdcffd28e6cee556b2f3dd97376fea01d3eb7f6cff63fc23533cca6663",
         "6bfc2d2228bf16f8bacf5cef4c63a795a6a45d754e23640d1d8301d1765668e3",
         "68c86c0163f6a59e3afcd8ea0c245ac1ea4e96c834b3c77bd9148ab5a6e88c35",
     },
     "power.lua": {
+        "1c7636006ff8bd5c19b69959827b81ee628638eeddb2fc2d3c93f995114cf3d4",
         "aa29706fab539a6b086e5c3cab99132e290a79e8a863c746c9f103e1768106b6",
         "f3433b852946c8e7695717b56cdc11c288e66fbf13bb5dbbbb653122a78edc97",
     },
-    "hud.lua": {"edc5cac1901b20ce7e9afcf1df3f55651068ff88acfca4af52561bd6548ee7fa"},
     "main.lua": {
+        "54fd9759520249f32b3c862c9d7ef57b0ae233885bee05d74d1db777c4329aed",
         "1dca786c3d6325274e15a6bae3f07b20777e3bc8483d6782175fb38015a8cd8b",
     },
     "boat.lua": {
@@ -219,6 +230,7 @@ UPGRADES = {
         "9c06528d55180158794d7c939e30109da271c3099367ef6f275f2a254a6b7adc",
     },
     "crew.lua": {
+        "62fb17afadd5d3f7869412e9d2633fd3e51656d1a25a1cdb6b9539d2a25f9217",
         "a4e39c59971e916e27703cb2657fdc8dd487b906f2e99c1bf50f0009ed87d38d",
         "d0f6d87d8e1d6726e6d8d04c08e13543ce0cb205ee2f951e796d873b4a8e13f8",
         "14a3e9115636de45b8242d4d1711e19d4dd731baf436b35a5abec7b4dec86905",
@@ -626,6 +638,7 @@ class Launcher:
         self.epic_var = tk.BooleanVar(value=public or (PROFILES / "Epic/client.dat").is_file())
         self.listed = tk.BooleanVar(value=public)
         self.auto = tk.BooleanVar(value=True)
+        self.direct = tk.BooleanVar(value=False)
 
         def label(parent, text="", color=muted, size=10, bold=False, **kw):
             return tk.Label(parent, text=text, fg=color, bg=parent["bg"], anchor="w",
@@ -664,6 +677,7 @@ class Launcher:
         label(network, "CONNECTION", muted, 9, True).pack(side="left", padx=(0, 16))
         self.epic_toggle = check(network, "Online", self.epic_var, self.change)
         self.list_toggle = check(network, "Public", self.listed, self.change)
+        self.route_toggle = check(network, "Direct P2P (shares IP)", self.direct)
         self.epic_toggle.pack(side="left")
         self.list_toggle.pack(side="left", padx=12)
         if not public:
@@ -852,6 +866,11 @@ class Launcher:
             self.list_toggle.pack_forget()
         else:
             self.list_toggle.pack(side="left", padx=12)
+        if self.online and not self.public:
+            self.route_toggle.pack(side="left", padx=(0, 6))
+        else:
+            self.route_toggle.pack_forget()
+            self.direct.set(False)
         self.host_panel.grid_remove()
         self.join_panel.grid_remove()
         self.name_input.configure(state="normal")
@@ -865,7 +884,7 @@ class Launcher:
             "Guests get a world copy. Only play with people you trust.\nMigration restarts Voyage from the latest checkpoint."
         )
         self.invite_hint.set(
-            "Epic invitation    /    relay only"
+            "Private Epic invitation"
             if self.online
             else "Private invitation    /    TCP 47836"
         )
@@ -1244,6 +1263,7 @@ class Launcher:
             install(self.binary)
             self.world, self.key = world, key
             self.migrate = self.auto.get()
+            self.use_direct = self.online and not self.public and self.direct.get()
             self.open_session(addr)
             self.root.after(500, self.watch)
         except Exception as e:
@@ -1273,12 +1293,15 @@ class Launcher:
                 FLAGS,
                 migrate=self.migrate,
                 title=getattr(self, "session_title", ""),
+                direct=getattr(self, "use_direct", False),
             )
         else:
             self.proc = start_bridge(
                 self.player, addr, self.channel, self.folder, self.key, self.migrate
             )
         self.prompt.configure(state="disabled")
+        if hasattr(self, "route_toggle"):
+            self.route_toggle.configure(state="disabled")
         if hasattr(self, "stop_button"):
             self.stop_button.configure(state="normal")
         if getattr(self, "public", False):
@@ -1315,6 +1338,7 @@ class Launcher:
                             __file__,
                             FLAGS,
                             probe=True,
+                            direct=getattr(self, "use_direct", False),
                         )
                         if self.online
                         else subprocess.Popen(
@@ -1415,6 +1439,8 @@ class Launcher:
 
     def unlock(self):
         self.update_crew(False)
+        if hasattr(self, "route_toggle"):
+            self.route_toggle.configure(state="normal")
         self.proc = None
         self.start.configure(state="normal")
         self.prompt.configure(state="normal")
@@ -1477,7 +1503,15 @@ class Launcher:
             elif self.launched:
                 if running():
                     self.live = True
-                    self.status.set(status_text(self.player, self.channel, self.folder))
+                    status = status_text(self.player, self.channel, self.folder)
+                    if self.online:
+                        try:
+                            route = (self.channel / "epic.route").read_text("ascii")
+                            if route in ("Direct", "Relay", "Direct + Relay"):
+                                status = route + "  /  " + status
+                        except OSError:
+                            pass
+                    self.status.set(status)
                 elif self.live:
                     self.stop()
                     return

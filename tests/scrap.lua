@@ -98,3 +98,74 @@ assert(not history.dead,"history performed immediate world scan")
 t=t+5
 props.recheck()
 assert(history.dead and not dropped.dead)
+
+-- Motion can precede streaming and can cross between transient and saved IDs.
+local function up(fn,key)
+    for i=1,130 do
+        local k,f=debug.getupvalue(fn,i)
+        if k==key then return f end
+    end
+    error(key)
+end
+local resolve=up(props.handle,"resolveIdent")
+local pallet="DA_Prop_PlasticPallet"
+local function loose(x,label,id)
+    local a=crate(x,id)
+    a.CurrentVisualizeItem=obj(label)
+    return a
+end
+local tag="@"..class.."@"..pallet
+local wood=loose(7000,"DA_Prop_WoodPallet")
+local near=loose(7060,pallet)
+local function match(id,fp,x)
+    return resolve(id,nil,fp,x,0,0,true)
+end
+assert(match("71",tag,7000):GetOwner()==near and props.alreadyLinked("71"))
+assert(not match("ug8",tag,7000),"double claimed a pallet")
+local bed=loose(8500,"DA_ItemLoot_Trash_BunkBed_01",123)
+assert(match("ug9","@"..class.."@DA_ItemLoot_Trash_BunkBed_01",8500):GetOwner()==bed)
+local f=loose(10400,pallet)
+local g=loose(10410,pallet)
+assert(not match("ug10",tag,10000),"ambiguous distant pile")
+local note=up(props.handle,"noteEarly")
+net.sender=3
+note("ug11","pose",{"prop",1,"ug11",11,12,13,0,0,0,"",.1,tag,12100,0,0})
+local e=up(props.retryMoves,"early").ug11
+e.ident,e.retry=e.pose,t
+note("ug11","pose",{"prop",2,"ug11",42,22,32,0,0,0,"",.2})
+note("ug11","release",{"letgo",3,"ug11",400,0,0})
+props.retryMoves()
+local late=loose(12105,pallet)
+local seen={}
+net.sender=1
+props.handle=function(m)
+    assert(net.sender==3)
+    seen[m[1]]=m[4]
+end
+t=t+3
+props.retryMoves()
+assert(props.alreadyLinked("ug11") and seen.prop==42 and seen.letgo==400 and net.sender==1)
+assert(not wood.dead and not near.dead and not late.dead)
+
+local cargo=loose(13000,pallet,301)
+local root=obj("root")
+local barge,hull=obj("barge"),obj("hull")
+cargo.SetActorEnableCollision=function(self,value) self.collision=value end
+cargo.RootComponent=root
+root.GetOwner=function()return cargo end
+root.GetAttachParent=function(self)return self.parent end
+root.K2_AttachToComponent=function(self,target)self.parent=target end
+root.SetCollisionEnabled=function(self,value)self.collision=value end
+root.SetSimulatePhysics=function(self,value)self.sim=value end
+root.WakeAllRigidBodies=function(self) self.awake=true end
+hull.GetOwner=function()return barge end
+hull.GetAddress=function()return 4321 end
+hull.SetSimulatePhysics=function()hull.woken=true end
+require("boat").isBoat=function(x)return x==barge end
+function FName(x)return x end
+local attached,welded=props.weldInto(root,hull)
+assert(attached and not welded and not hull.woken and cargo.collision and root.collision==1 and not root.sim)
+assert(not props.recoverFloor("301",root),"deck cargo was released")
+root.parent,cargo.collision=nil,false
+assert(props.recoverFloor("301",root))
+assert(cargo.collision and root.collision==3 and root.sim and root.awake)

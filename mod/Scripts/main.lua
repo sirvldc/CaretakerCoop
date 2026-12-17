@@ -59,7 +59,7 @@ end
 -- Keep world scans at their original cadence. Service the mailbox and
 -- send movement independently so a frame need not wait for the next scan.
 local errors,done=0,false
-LoopInGameThreadWithDelay(16,function()
+LoopInGameThreadWithDelay(8,function()
     if session and not done then
         local ok,err=pcall(session.fast)
         if not ok and not session.fastError then log("movement error %s",tostring(err)) session.fastError=true end

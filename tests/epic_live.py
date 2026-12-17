@@ -22,7 +22,8 @@ def ubuntu():
 
     r = sdk.Radio(root / ".local/eos-interface/runtime")
     try:
-        config, key, host, title, world, discover, isolation = json.loads(input())
+        config, key, host, title, world, discover, isolation, direct = json.loads(input())
+        r.allow_direct = direct
         uid = r.start(key, host, client=sdk.validate(config))
         if isolation:
             import epic_rooms
@@ -61,13 +62,14 @@ def ubuntu():
                     break
                 if host is None or pkt[0] == host:
                     reply.append([pkt[0], base64.b64encode(pkt[1]).decode()])
-            respond([sent, reply, list(r.relay_peers)])
+            respond([sent, reply, list(r.relay_peers), list(r.direct_peers)])
     finally:
         r.close()
 
 
 class LinuxRadio:
     isolation = None
+    allow_direct = False
 
     def __init__(self, client=None, title="", world=None, discover=""):
         self.discover = discover
@@ -75,6 +77,7 @@ class LinuxRadio:
         self.out = []
         self.received = deque()
         self.relay_peers = set()
+        self.direct_peers = set()
         self.responses = queue.Queue()
         self.proc = None
         self.opens = 0
@@ -125,6 +128,7 @@ class LinuxRadio:
                 self.world,
                 self.discover,
                 self.isolation,
+                self.allow_direct,
             ],
             155,
         )
@@ -134,9 +138,10 @@ class LinuxRadio:
         return self.uid
 
     def tick(self):
-        n, frames, connected = self.request(self.out)
+        n, frames, connected, direct = self.request(self.out)
         del self.out[:n]
-        self.relay_peers.update(connected)
+        self.relay_peers = set(connected)
+        self.direct_peers = set(direct)
         for peer, f in frames:
             self.received.append((peer, base64.b64decode(f)))
         if self.cut.is_set():
@@ -176,6 +181,7 @@ def run(base):
     stop = threading.Event()
     host = sdk.Radio(app.PROFILES / "Epic")
     linux = LinuxRadio()
+    host.allow_direct = linux.allow_direct = "--direct" in sys.argv
     errors = []
     threads = []
     folders = {}
@@ -188,7 +194,7 @@ def run(base):
                 raise errors[0]
             if fn():
                 return
-            time.sleep(0.025)
+            time.sleep(0.001 if timeout == 5 else 0.025)
         print(
             "Relay status",
             bool(host.relay_peers),
@@ -232,8 +238,11 @@ def run(base):
         p = ios[i] / "in.msg"
         if not p.exists():
             return False
-        lines = p.read_text().splitlines()
-        p.unlink()
+        try:
+            lines = p.read_text().splitlines()
+            p.unlink()
+        except (PermissionError, FileNotFoundError):
+            return False
         return msg in lines
 
     app.DATA = base
@@ -254,14 +263,27 @@ def run(base):
         assert w == world and k == key
         start(2, linux, remote)
         wait(lambda: (ios[2] / "ready").exists(), 140)
-        wait(lambda: linux.uid in host.relay_peers and uid in linux.relay_peers)
+        wait(lambda: (linux.uid in host.relay_peers and uid in linux.relay_peers)
+             or (host.allow_direct and linux.uid in host.direct_peers and uid in linux.direct_peers))
+        route = "direct" if linux.uid in host.direct_peers else "relayed"
         assert (
             folders[2] / "Saved/SaveGames/CC_World.sav"
         ).read_bytes() == seed.read_bytes()
         print(
-            "PASS both SDKs confirmed EOS_NCT_RelayedConnection, initial world matched",
+            f"PASS both SDKs confirmed {route} connection, initial world matched",
             flush=True,
         )
+        import statistics
+        samples = []
+        for n in range(25):
+            start_time = time.perf_counter()
+            send(2, f"1|ping|{100+n}|{n}|Guest")
+            wait(lambda: seen(1, f"2|ping|{100+n}|{n}|Guest"), 5)
+            send(1, f"2|pong|{110+n}|{n}|Host")
+            wait(lambda: seen(2, f"1|pong|{110+n}|{n}|Host"), 5)
+            if n >= 5:
+                samples.append(1000 * (time.perf_counter() - start_time))
+        print(f"EOS {route} 20 RTTs median {statistics.median(samples):.1f} ms p95 {sorted(samples)[18]:.1f} ms", flush=True)
         send(2, "1|pinvd|10|copper")
         wait(lambda: seen(1, "2|pinvd|10|copper"))
         send(1, "0|pos|7|1|2|3|4")
@@ -312,7 +334,7 @@ def run(base):
 if __name__ == "__main__":
     if sys.argv[1:] == ["--linux-worker"] and sys.platform == "linux":
         ubuntu()
-    elif sys.argv[1:] == ["--live"] and os.name == "nt":
+    elif sys.argv[1:] in (["--live"], ["--live", "--direct"]) and os.name == "nt":
         import launcher as app
         import epic_session as session
 

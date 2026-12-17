@@ -24,6 +24,16 @@ Place the distribution's `ue.zip` next to `launcher.py` for offline loader tests
 
 The ordinary build is for developers. See [EPIC.md](EPIC.md) for the distribution build and opt-in online commands.
 
+## Steam build 27464364 and connection routes in 0.4.6
+
+UE4SS detected Unreal 5.8. The launcher, public discovery bucket and Rust protocol target the new Steam build together. Restart the launcher on every PC. No claim is made for mixing builds.
+
+- On Windows, one actual Steam instance on a disposable co-op profile exchanged messages with a scripted guest through two Rust bridges. The second run of the test used the final scripts. The guest recorded 246 consecutive packets with an identical position, deck and facing over nine seconds in Escape. Movement resumed afterward. To reproduce, run `python tests/quest_world.py --steam --sync`, wait for both test items to be removed (at least 65 seconds after the first pose), open Escape for several seconds, return, press F8 and exit after the checkpoint completes.
+- The guest sent a crate, DA_Prop_PlasticPallet and DA_ItemLoot_Trash_BunkBed_01. The game created each item, simulated the throw, attached it to the barge and removed it. A separate Lua test checks matching existing loose objects, delayed streaming, avoiding a second claim, a saved object with a different ID and refusing an ambiguous distant pair. The bunk bed is a proxy for the mattress report. A loose mattress has not been positively identified.
+- The game rendered the guest, tool, grinding sparks and the overhead name and distance. It received ladder entry and exit, swim, hand targets and effects. The test also checked quest tasks, plastic progress, a backpack debit and credit, an anchored helm timeout and a checkpoint. The seven original save and Steam Cloud file hashes were unchanged.
+- `python tests/epic_live.py --live --direct` permits direct routing on both test endpoints. Without `--direct` both require a relay. In a same-PC Windows and WSL run with two EOS identities, 20 round trips per route had medians of 26.4 ms direct and 86.0 ms relayed. This measures the test transport, not latency between two households. The SDK reported connection types. No relay city was identified.
+- Still needs separate live clients for real ladder motion, waterline jitter, cable endpoint placement, picking up existing loose items and sailing under load. A scripted receiver cannot validate those visuals or prove every physics interaction agrees.
+
 ## Teammate names and gameplay in 0.4.5 on 2026-12-17
 
 - One Steam client and a scripted peer ran on a disposable checkpoint. Before pressing F7, the name Deckhand appeared through the cabin wall at 3 m and 21 m. The game applied hand targets, started and stopped the requested grinding effect, attached a tool and an electrical socket, and recorded a grounded deck position. These checks cover receipt of scripted poses. Confirm real tool use, cable motions and wall visibility across two PCs.

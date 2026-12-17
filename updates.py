@@ -5,7 +5,7 @@ import ctypes as c
 import hashlib, json, os, re, secrets, subprocess, tempfile, time
 import urllib.parse, urllib.request
 
-VERSION = "0.4.5"
+VERSION = "0.4.6"
 EXE = "CaretakerCoop-Windows-x64.exe"
 REPO = "sirvldc/CaretakerCoop"
 API = f"https://api.github.com/repos/{REPO}/releases?per_page=50"
@@ -174,6 +174,21 @@ def self_test(exe):
     )
 
 
+def activate(stage, destination, meta):
+    # Windows can keep the self-tested executable open for a moment after
+    # process exit. Never overwrite another installation or skip verification.
+    for attempt in range(8):
+        try:
+            stage.rename(destination)
+            return
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33) or attempt == 7:
+                raise
+            time.sleep(min(.05 * 2**attempt, .5))
+            if stage.resolve() != stage.absolute() or not matches(stage / EXE, meta):
+                raise ValueError("Update changed before activation") from exc
+
+
 def download(folder, target, progress):
     version(target)
     base = f"https://github.com/{REPO}/releases/download/v{target}/"
@@ -208,7 +223,7 @@ def download(folder, target, progress):
             raise ValueError("Update changed during verification")
         (stage / "update.json").write_bytes(raw)
         destination = folder / ("cc-" + target + "-" + secrets.token_hex(5))
-        stage.rename(destination)
+        activate(stage, destination, meta)
         return destination / EXE
 
 

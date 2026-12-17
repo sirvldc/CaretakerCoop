@@ -85,6 +85,24 @@ if case=="marker" then
     assert(not p.marker)
     return
 end
+if case=="movement" then
+    local crew=require("crew")
+    local state={}
+    local function step(z,t,water,deck,x,yaw)
+        return crew.smooth(state,{x=x or 0,y=0,z=z,deck=deck or "",water=water,yaw=yaw or 179},t)
+    end
+    step(100,1,true)
+    local wet=step(110,1.016,true,nil,10,-179)
+    assert(wet.z>100 and wet.z<102 and wet.x>4 and wet.x<5 and wet.yaw>179)
+    assert(step(110,1.032,true,"boat").z==110)
+    assert(step(900,1.048,false,"boat").z==900)
+    local p=require("power")
+    local left,right,body=p.cableEnds({[5]="@jag#ElectricSocket",[6]="-"})
+    assert(body and left=="-" and right=="-")
+    left,right,body=p.cableEnds({[5]="-",[6]="@du#VoyageModuleSocketView"})
+    assert(body and left=="-" and right=="-")
+    return
+end
 if case=="passenger" then
     local boat,crew=require("boat"),require("crew")
     local platform=actor(0,0,0,3)
@@ -103,6 +121,18 @@ if case=="passenger" then
     crew.fast()
     assert(sent[1]=="pos" and sent[6]=="id54" and tonumber(sent[5])==30)
     assert(tonumber(sent[2])==-600 and tonumber(sent[3])==-100 and tonumber(sent[4])==-10)
+    local paused,t=true,500
+    os.clock=function()return t end
+    require("UEHelpers").GetGameplayStatics=function()return {IsGamePaused=function()return paused end} end
+    a.K2_GetActorLocation=function()return vector(9999,8888,7777) end
+    crew.fast()
+    assert(sent[8]=="P" and tonumber(sent[2])==-600 and tonumber(sent[7])==500)
+    paused,t=false,500.10
+    crew.fast()
+    assert(crew.paused and tonumber(sent[2])==-600)
+    t=501
+    crew.fast()
+    assert(not crew.paused and tonumber(sent[2])==5999)
     return
 end
 if case=="hands" then
@@ -117,6 +147,7 @@ if case=="hands" then
     local ai={UseHand={true,false},HandTransform={t,t},GrabWeight=.72,ReachAlpha=.83,
         GrabbedTransformLeft=t,GrabbedTransformRight=t,ReachTarget=vector(3493,1995,260),
         Pitch=-43,CraftWeight=.5,bHasActiveSlotActor=true,IsAlive=true,IsValid=function()return true end}
+    ai.IsUsingLadder,ai.CurrentLadderTransform,ai.HeightAtLadderStart,ai.ClimbLadderSpeed=true,t,212,.75
     a.Mesh={GetAnimInstance=function()return ai end}
     local packet
     local anim=require("anim").create()
@@ -127,6 +158,8 @@ if case=="hands" then
     assert(d.fx=="NS_Dismantle_Grind_Sparks" and not d.hands[2])
     local other={UseHand={false,false},HandTransform={t,t}}
     interactions.apply(other,b,d)
+    assert(packet[5]:find("L") and tonumber(packet[6])==.75)
+    assert(other.CurrentLadderTransform.Translation.X==4060 and other.HeightAtLadderStart==222)
     assert(other.UseHand[1] and other.HandTransform[1].Translation.X==4060)
     assert(other.ReachTarget.X==4093 and other.Pitch==-43 and other.GrabWeight==.72)
     local state={}

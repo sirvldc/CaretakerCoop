@@ -1,16 +1,18 @@
-# Online games in CaretakerCoop 0.4.5
+# Online games in CaretakerCoop 0.4.6
 
 ## Players
 
-Use the [Windows release](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.5) on each PC. **Online** and **Public** are enabled by default. See [Host and Join](README.md#play-over-the-internet) for instructions. There are no configuration fields to fill in. Epic Connect authenticates a device user automatically. Two launchers under one Windows account may reuse the same identity.
+Use the [Windows release](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.6) on each PC. **Online** and **Public** are enabled by default. See [Host and Join](README.md#play-over-the-internet) for instructions. There are no configuration fields to fill in. Epic Connect authenticates a device user automatically. Two launchers under one Windows account may reuse the same identity.
 
 On first use the launcher downloads Epic's Windows runtime, its license and notices to `%LOCALAPPDATA%\CaretakerCoop\Epic`. It checks each file against a pinned SHA-256 digest. The x64 SDK version is 1.20.1.3. If setup fails, check internet access and retry. Never disable security software to install a mod.
 
-The directory uses [public EOS lobbies](https://dev.epicgames.com/docs/epic-online-services/multiplayer/lobbies-and-sessions/security-considerations?lang=en-US) to show up to 100 compatible results. The listing contains a game name, random identifier and Epic owner identity. It does not contain the world file or session key. Guests request a seat over Epic P2P, then receive the world through the game connection. Public hosting permits strangers to do this. Turn off **Public** for trusted groups. Both modes use forced Epic relays with local loopback connections to the Rust bridge.
+The directory uses [public EOS lobbies](https://dev.epicgames.com/docs/epic-online-services/multiplayer/lobbies-and-sessions/security-considerations?lang=en-US) to show up to 100 compatible results. The listing contains a game name, random identifier and Epic owner identity. It does not contain the world file or session key. Guests request a seat over Epic P2P, then receive the world through the game connection. Public hosting permits strangers to do this. Turn off **Public** for trusted groups. Public games always use Epic relays. A private game also uses relays unless players opt in to **Direct P2P (shares IP)** before connecting. Both players should select it only if they trust each other with their IP addresses. No router setup is required. Epic can still use a relay if a direct route fails. The launcher reports the connection type from the SDK. It does not show a geographic region.
+
+The [Epic P2P interface](https://dev.epicgames.com/docs/api-ref/interfaces/p-2-p?lang=en-US) offers [relay control](https://dev.epicgames.com/docs/api-ref/enums/eos-e-relay-control?lang=en-US). The launcher cannot select a relay city. Ping includes game-thread scheduling, the local bridge and both network directions.
 
 ### Crew display
 
-Your optional display name is shared with the other seats after you join. Epic does not verify this name. Use up to 16 ASCII letters, numbers, spaces, underscores or hyphens. Public discovery separates 0.4.5 from older protocol versions.
+Your optional display name is shared with the other seats after you join. Epic does not verify this name. Use up to 16 ASCII letters, numbers, spaces, underscores or hyphens. Public discovery separates 0.4.6 from older protocol versions.
 
 ## Recovery
 

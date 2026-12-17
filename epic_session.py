@@ -29,6 +29,7 @@ def launch(
     migrate=False,
     probe=False,
     title="",
+    direct=False,
 ):
     exe = (
         [sys.executable]
@@ -51,6 +52,7 @@ def launch(
                 "CC_KEY": key,
                 "CC_MIGRATION": str(int(migrate)),
                 "CC_TITLE": title,
+                "CC_DIRECT": "1" if direct and not title else "0",
             },
             stdin=subprocess.DEVNULL,
             stdout=log,
@@ -109,6 +111,7 @@ def run(
             return
         if title and slot == 1:
             radio.publish(title, folder.name.split("_")[1], key, channel)
+        last_route = None
         tmp = channel / "epic.tmp"
         tmp.write_text(uid, encoding="ascii")
         tmp.replace(channel / "epic.user")
@@ -118,6 +121,21 @@ def run(
                     return
                 raise RuntimeError("The local bridge exited")
             pipe.step()
+            if isinstance(radio, epic_sdk.Radio):
+                routes = set()
+                for peer in pipe.links:
+                    if peer in radio.direct_peers:
+                        routes.add("Direct")
+                    elif peer in radio.relay_peers:
+                        routes.add("Relay")
+                route = " + ".join(sorted(routes)) or "Connecting"
+                if route != last_route:
+                    try:
+                        tmp.write_text(route, encoding="ascii")
+                        tmp.replace(channel / "epic.route")
+                        last_route = route
+                    except OSError:
+                        pass
             time.sleep(0.0015)
         # Rust sends its last authenticated handoff or resignation on stop.
         # Keep draining TCP and ticking EOS until those packets leave.
@@ -178,6 +196,7 @@ def worker(bridge, profiles, binary, flags, args, probe=False):
             epic_sdk.install_runtime(config)
         verify(config)
         api = epic_sdk.Radio(config)
+        api.allow_direct = os.getenv("CC_DIRECT") == "1" and not os.getenv("CC_TITLE")
         run(
             bridge,
             config,

@@ -25,6 +25,9 @@ class Peer:
         if kind in ("prop", "rest", "weld", "gone") and fields[0] == "g1999001":
             with (self.base / "flight.txt").open("a") as f:
                 print(m, file=f)
+        if kind == "pos" and len(fields) >= 7:
+            with (self.base / "movement.txt").open("a") as out:
+                print("|".join(fields[:7]), file=out)
         if kind == "gear":
             (self.base / "gear.txt").write_text(m)
         if kind == "ping":
@@ -67,7 +70,7 @@ class Peer:
             self.seq += 1
             messages.append("|".join(map(str, [dst, kind, self.seq, *args])))
 
-        x, y, z, yaw, deck = self.pose
+        x, y, z, yaw, deck = self.pose[:5]
         import math
 
         angle = math.radians(float(yaw))
@@ -81,6 +84,8 @@ class Peer:
             z,
             float(yaw) + 180,
             deck,
+            round(elapsed, 3),
+            "L" if 6 < elapsed < 9 else "W" if 9 <= elapsed < 12 else "",
         )
         if deck and elapsed > 23 and "crate" not in self.steps:
             emit(
@@ -121,6 +126,53 @@ class Peer:
         if deck and elapsed > 39 and "scrap" not in self.steps:
             emit(0, "gone", "g1999001")
             self.steps.add("scrap")
+        # Exercise real, loaded Voyage items in the disposable profile.
+        for start, key, asset in (
+            (43, "ug902", "DA_Prop_PlasticPallet"),
+            (54, "ug903", "DA_ItemLoot_Trash_BunkBed_01"),
+        ):
+            if not deck or elapsed < start:
+                continue
+            if key not in self.steps:
+                path = f"/Game/Data/Assets/Loot/New/TrashTrash/{asset}.{asset}"
+                emit(
+                    0,
+                    "drop",
+                    key,
+                    path,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    "w",
+                    deck,
+                    x,
+                    float(y) + 175,
+                    float(z) + 90,
+                )
+                self.steps.add(key)
+            elif elapsed > start + 3 and key + "-release" not in self.steps:
+                emit(
+                    0,
+                    "prop",
+                    key,
+                    x,
+                    float(y) + 175,
+                    float(z) + 100,
+                    0,
+                    0,
+                    0,
+                    deck,
+                    elapsed,
+                )
+                emit(0, "letgo", key, 0, -410, 50)
+                self.steps.add(key + "-release")
+            elif elapsed > start + 9 and key + "-gone" not in self.steps:
+                emit(0, "gone", key)
+                self.steps.add(key + "-gone")
         if int(elapsed * 5) != getattr(self, "pose_tick", None):
             self.pose_tick = int(elapsed * 5)
             effect = "NS_Dismantle_Grind_Sparks" if int(elapsed) % 10 < 5 else "-"
@@ -130,11 +182,12 @@ class Peer:
                 0,
                 0,
                 0,
-                "-",
-                0,
+                "L" if 6 < elapsed < 9 else "W" if 9 <= elapsed < 12 else "-",
+                0.75 if 6 < elapsed < 9 else 0,
                 "0,0,0.5,-25,1;w,53,-20,35,0,0,0,1;w,59,15,32,0,0,0,1;-;-;w,70,0,40;"
                 + effect
-                + ";w,62,12,35",
+                + ";w,62,12,35"
+                + (";w,35,0,-80,0,0,0,1;-75" if 6 < elapsed < 9 else ";-;-"),
             )
         if self.token:
             emit(1, "pong", self.token, "Deckhand")
@@ -209,15 +262,32 @@ def verify_sync(base):
     assert len(done) == 3 and not any("Vessel_of_Tomorrow" in name for name in done)
     assert sum(m.endswith("|DA_Quest_Main_NEW_Rags_to_Riches|1") for m in lines) >= 2
     log = (base / "result.log").read_text(errors="replace")
+    if "crate" in steps:
+        for key in ("ug902", "ug903"):
+            assert key + "-gone" in steps and f"throw {key} from seat 2" in log, key
+            assert f"svetsad id {key} " in log and f"(id {key}): persistent" in log, key
+    movement = [x.split("|") for x in (base / "movement.txt").read_text().splitlines()]
+    paused = [i for i, x in enumerate(movement) if "P" in x[6]]
+    if paused:
+        assert len(paused) > 8 and paused[-1] + 1 < len(movement)
+        assert all(movement[i][:5] == movement[i - 1][:5] for i in paused)
+        print("PASS menu held pose for", len(paused), "updates and resumed")
     for event in (
         "crew nameplate P2 projected",
         "remote hand targets applied",
+        "seat 2 ladder true",
+        "seat 2 ladder false",
         "visual effect NS_Dismantle_Grind_Sparks",
         "visual effect stopped",
         "recovery: recorded grounded",
     ):
         assert event in log, event
-    for error in ("gesture override:", "gesture sample:", "gesture effect:", "marker projection:"):
+    for error in (
+        "gesture override:",
+        "gesture sample:",
+        "gesture effect:",
+        "marker projection:",
+    ):
         assert error not in log, error
     assert log.count("Rags_to_Riches task 1 requested: true") == 1
     assert "questtask=2" in log and "givemat=1" in log and "pinvd=2" in log

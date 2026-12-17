@@ -1296,7 +1296,7 @@ local function applyCable(cable, key, sockA, sockB, class, maxLen, len)
         -- Same plugs, the loose end let go or picked up: it stopped or starts
         -- following the puppet's hand.
         local loose = looseInfo[key]
-        if loose and copies[tostring(localId)] and (sockA == "-") ~= (sockB == "-") then
+        if loose and (copies[tostring(localId)] or loose.body) and (sockA == "-") ~= (sockB == "-") then
             local side = sockA == "-" and "SphereA" or "SphereB"
             if loose.held then
                 follow[key] = { path = pathOf(cable), side = side, back = loose.back, sender = loose.sender }
@@ -1369,12 +1369,12 @@ local function applyCable(cable, key, sockA, sockB, class, maxLen, len)
     local loose = looseInfo[key]
     local held = not loose or loose.held
     local peer=loose and loose.sender and require("crew").peers[loose.sender]
-    local puppet = peer and peer.actor or (not peer and puppetOf())
+    local puppet = peer and peer.actor or (not (loose and loose.sender) and puppetOf())
     local hand = puppet and puppet:IsValid() and puppet:K2_GetActorLocation()
-    if hand then hand.Z = hand.Z + 100 end
+    if hand then hand.Z = hand.Z + (loose and loose.back and 30 or 100) end
     if not held then hand = loose.pos end
     follow[key] = nil
-    if held and copies[tostring(localId)] and (sockA == "-") ~= (sockB == "-") then
+    if held and (copies[tostring(localId)] or (loose and loose.body)) and (sockA == "-") ~= (sockB == "-") then
         follow[key] = { path = pathOf(cable), side = sockA == "-" and "SphereA" or "SphereB", back = loose and loose.back, sender = loose and loose.sender or net.sender }
     end
     for _, side in ipairs({ { sockA, hereA, cable.SphereA }, { sockB, hereB, cable.SphereB } }) do
@@ -1386,11 +1386,12 @@ local function applyCable(cable, key, sockA, sockB, class, maxLen, len)
             else
                 log("kabel %s: uttag %s saknas här", key, want)
             end
-        elseif want == "-" and hand then
+        elseif want == "-" and (hand or (loose and loose.body)) then
             -- Out of reach while plugging in: at the hand it lay within 40 cm
             -- of the puppet's chest socket, the game found that socket for
             -- both ends and plugged in neither (2026-11-16).
-            sphere:K2_SetWorldLocation({ X = hand.X, Y = hand.Y, Z = hand.Z + 200 }, false, {}, true)
+            local safe=hand or cable:K2_GetActorLocation()
+            sphere:K2_SetWorldLocation({ X = safe.X, Y = safe.Y, Z = safe.Z + 200 }, false, {}, true)
         end
     end
     pcall(giveCableItem, cable)
@@ -1664,16 +1665,27 @@ local limited = {}
 local missingSince = {}      -- key -> when a cable message first named a socket not here yet
 local MISSING_WAIT = 6
 
+-- A peer has no local electrical socket. Keep the module end real and
+-- render the body end on the sender, never on our pawn or the first seat.
+function M.cableEnds(msg)
+    local function body(sk) return sk=="@jag#"..BODY_SOCKET or sk=="@du#"..PUPPET_SOCKET end
+    local a,b=body(msg[5]),body(msg[6])
+    return a and "-" or bodyEnd(msg[5]), b and "-" or bodyEnd(msg[6]), a or b
+end
+
 local function handleCable(msg)
     -- Deferred socket resolution must retain the sender, even when processed
     -- outside session.dispatch (after net.sender has been cleared).
     msg.origin=msg.origin or net.sender
     local key, class = msg[3], msg[4]
     limited[key] = nil
-    local sockA, sockB = bodyEnd(msg[5]), bodyEnd(msg[6])
+    local sockA, sockB, body = M.cableEnds(msg)
     local maxLen, len = tonumber(msg[7]), tonumber(msg[8])
     if tonumber(msg[13]) then consumedOf[key] = tonumber(msg[13]) end
-    if msg[9] then
+    looseInfo[key],follow[key]=nil,nil
+    if body then
+        looseInfo[key]={sender=msg.origin,held=true,back=true,body=true}
+    elseif msg[9] then
         local x, y, z = tonumber(msg[10]), tonumber(msg[11]), tonumber(msg[12])
         looseInfo[key] = { sender=msg.origin, held = msg[9] == "1" or msg[9] == "2", back = msg[9] == "2",
             pos = x and y and z and { X = x, Y = y, Z = z } or nil }
@@ -2386,13 +2398,17 @@ function FZ.followEnds()
             local okG, gear = pcall(require, "gear")
             local hand
             if f.back then
-                hand = anim.mesh(puppet):GetSocketLocation(FName("PowerSocket"))
+                local mesh=anim.mesh(puppet)
+                local socket=FName("PowerSocket")
+                if mesh and mesh:IsValid() and mesh:DoesSocketExist(socket) then
+                    hand=mesh:GetSocketLocation(socket)
+                end
             else
                 hand = peer and peer.gear.weaponSocketPoint(puppet) or (okG and gear.weaponSocketPoint(puppet))
             end
             if not hand then
                 hand = puppet:K2_GetActorLocation()
-                hand.Z = hand.Z + 100
+                hand.Z = hand.Z + (f.back and 30 or 100)
             end
             c[f.side]:K2_SetWorldLocation(hand, false, {}, true)
         end)

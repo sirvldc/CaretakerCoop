@@ -313,7 +313,7 @@ local function putDownOrphans()
                 if not (pa and pa:IsValid()) then
                     local l = root:K2_GetComponentLocation()
                     if props.onBoat(l) then props.weldOnBoat(root, l)
-                    else root:SetSimulatePhysics(true) end
+                    else props.recoverFloor(w.id,root) end
                     log("släpp från andra: %s fick aldrig vila, läggs ner här", w.path:match("[^.]+$"))
                 end
             end
@@ -375,7 +375,7 @@ local function claimForPeer(actor, item, loc)
                 -- The sender streams it and its rest message puts it down (settle):
                 -- no physics until then, here or on a boat that only follows.
                 pcall(function() root:SetSimulatePhysics(false) end)
-                waiting[#waiting + 1] = { path = pathOf(actor), untilT = now() + WAIT_FOR_REST }
+                waiting[#waiting + 1] = { id=p.peerId, path = pathOf(actor), untilT = now() + WAIT_FOR_REST }
             end
             if p.state ~= "" or p.map ~= "" then
                 local okA, n = pcall(applyState, actor, p.state, p.flags, p.map)

@@ -1,17 +1,19 @@
 -- GPL-3.0. Viewport nameplates use no depth test or visibility trace.
 local M={}
 local log,pc,enabled,last=nil,nil,true,-100
+local layout,refreshAt,width,height=nil,-1,nil,nil
 local widgetClass="/Game/UI/Game/HUD/BP_FloatingTextWidget_Default.BP_FloatingTextWidget_Default_C"
 local function valid(x) return x and x:IsValid() end
 
 function M.init(printer,controller)
+    layout,refreshAt=nil,-1
     log,pc,enabled,last=printer,controller,true,-100
     if Key and Key.F7 then RegisterKeyBind(Key.F7,function() enabled=not enabled end) end
 end
 
 function M.remove(p)
     if p.marker then pcall(function() p.marker:RemoveFromParent() end) end
-    p.marker,p.caption,p.x,p.y=nil,nil,nil,nil
+    p.marker,p.caption,p.x,p.y,p.anchor,p.meters=nil,nil,nil,nil,nil,nil
 end
 
 function M.bearing(origin,target,yaw)
@@ -26,11 +28,16 @@ end
 -- Project in logical UMG coordinates so resolution scaling is applied once.
 -- Return a compass row for a teammate behind the camera or outside the view.
 function M.project(controller,target)
-    local lib=StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary")
-    local size=lib:GetViewportSize(controller)
-    local scale=lib:GetViewportScale(controller)
-    if not size or not scale or scale<=0 then return end
-    local width,height=size.X/scale,size.Y/scale
+    local now=os.clock()
+    if not layout or now>=refreshAt then
+        local lib=StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary")
+        local size=lib:GetViewportSize(controller)
+        local scale=lib:GetViewportScale(controller)
+        if not size or not scale or scale<=0 then return end
+        width,height=size.X/scale,size.Y/scale
+        layout,refreshAt=lib,now+.25
+    end
+    local lib=layout
     local out={}
     local visible=lib:ProjectWorldLocationToWidgetPosition(controller,
         {X=target.X,Y=target.Y,Z=target.Z+115},out,true)
@@ -61,7 +68,8 @@ local function draw(controller,p,row,placed)
     end
     if x then
         local d=math.sqrt((target.X-location.X)^2+(target.Y-location.Y)^2+(target.Z-location.Z)^2)
-        text=string.format("P%d   %s   /   %.0f m",p.id,p.name,d/100)
+        if not p.meters or math.abs(p.meters-d/100)>.62 then p.meters=math.floor(d/100+.5) end
+        text=string.format("P%d   %s   /   %d m",p.id,p.name,p.meters)
         if not p.projected then log("crew nameplate P%d projected",p.id) p.projected=true end
     else
         x,y=0,58+row*36
@@ -102,7 +110,11 @@ local function draw(controller,p,row,placed)
     x,y=math.floor(x+.5),math.floor(y+.5)
     if p.x~=x or p.y~=y then
         w:SetPositionInViewport({X=x,Y=y},false)
-        if centered then w:SetAnchorsInViewport({Minimum={X=.5,Y=0},Maximum={X=.5,Y=0}}) end
+        if centered or p.anchor then
+            local ax=centered and .5 or 0
+            w:SetAnchorsInViewport({Minimum={X=ax,Y=0},Maximum={X=ax,Y=0}})
+        end
+        p.anchor=centered
         p.x,p.y=x,y
     end
     if p.caption~=text then
@@ -112,7 +124,7 @@ local function draw(controller,p,row,placed)
 end
 
 function M.tick(t,peers)
-    if t-last<.035 then return end
+    if t-last<.006 then return end
     last=t
     local row,placed=0,{}
     for i=1,4 do

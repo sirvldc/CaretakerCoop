@@ -122,10 +122,20 @@ end
 -- at the same spot had another id there, and its id named a book 76 m away (bench
 -- 2026-12-15, DepotA; Gearpuller: looted rooms stayed full for the other). A bare id
 -- goes with its class, item and place, and the receiver checks it (resolveIdent).
-local function identOf(actor)
-    local item = itemName(actor)
+local function movingName(actor)
+    local item=itemName(actor)
+    if item then return item end
+    local ok,mesh=pcall(function() return actor.RootComponent.StaticMesh:GetFName():ToString() end)
+    if ok and mesh and mesh:match("^[%w_]+$") then return "mesh:"..mesh end
+end
+local beforeGrab={}
+local function identOf(actor,moving)
+    local item = moving and movingName(actor) or itemName(actor)
     if not item then return nil end
     local l = actor:K2_GetActorLocation()
+    local prev=moving and beforeGrab[actor:GetAddress()]
+    if prev and now()-prev.t<15 and prev.name==actor:GetFullName()
+        and (prev.X-l.X)^2+(prev.Y-l.Y)^2+(prev.Z-l.Z)^2<350^2 then l=prev end
     return string.format("@%s@%s|%.0f|%.0f|%.0f", actor:GetClass():GetFName():ToString(), item, l.X, l.Y, l.Z)
 end
 local identLeft = {}   -- wired id -> { fp, n }: the first poses of a carry carry the ident
@@ -138,7 +148,7 @@ local function looseName(a)
 end
 local function looseId(a,pc)
     local k=looseName(a)
-    if not looseIds[k] and itemName(a) then
+    if not looseIds[k] and movingName(a) then
         looseSerial=looseSerial+1
         local id="u"..(M.slotTag or "h")..tostring(looseSerial)
         looseIds[k]=id
@@ -734,9 +744,8 @@ local function sendProp(id, comp, st)
     local l = comp:K2_GetComponentLocation()
     local b = boatAt(l)
     local ident = identLeft[id]
-    if ident then
-        ident.n = ident.n - 1
-        if ident.n <= 0 then identLeft[id] = nil end
+    if ident and (ident.n>0 or now()>=ident.next) then
+        ident.n,ident.next=ident.n-1,now()+.65
         st = st .. "|" .. ident.fp
     end
     if b then
@@ -791,6 +800,7 @@ end
 M.setWelded = setWelded
 
 loosen = function(comp)
+    pcall(function() comp:GetOwner():SetActorEnableCollision(true) end)
     setWelded(comp, false)
     pcall(function() comp:SetCollisionEnabled(3) end)
 end
@@ -819,6 +829,17 @@ local function weldInto(comp, parent)
     -- until the piece was picked up (2026-11-18). Fastened without welding.
     local okO, foreign = pcall(function() return not ownsBoatPhysics(parent:GetOwner()) end)
     local okU, moving = pcall(underway, parent)
+    -- Even an anchored hull can pitch when welded cargo changes its mass.
+    -- Do not wake the vessel to replicate a loose dynamic mesh.
+    local okCargo,cargo=pcall(function()
+        return comp:GetOwner():GetClass():GetFName():ToString()=="BP_DynamicMeshActor_C"
+            and require("boat").isBoat(parent:GetOwner())
+    end)
+    if okCargo and cargo then
+        fastenWithoutWeld(comp,parent)
+        local pa=comp:GetAttachParent()
+        return alive.of(pa) and pa:GetAddress()==parent:GetAddress(),false
+    end
     if okU and moving and not (okO and foreign) then
         fastenWithoutWeld(comp, parent)
         log("båten är under gång: fäst utan svetsning")
@@ -938,6 +959,7 @@ end
 -- physics: loose on the guest's boat, which the mod places every frame, a
 -- piece shook until picked up (2026-11-18).
 fastenWithoutWeld = function(comp, hull)
+    pcall(function() comp:GetOwner():SetActorEnableCollision(true) end)
     pcall(function() comp:SetSimulatePhysics(false) end)
     pcall(function() comp:K2_AttachToComponent(hull, FName("None"), 1, 1, 1, false) end)
     setWelded(comp, true)
@@ -1075,6 +1097,17 @@ end
 
 -- Restore both actor and primitive collision before the first physics step.
 -- A moving throw must never be treated as a supported deck placement.
+-- Only recover a loose peer drop after its expected motion stream ends.
+-- Never unfreeze a local grab, a stowed object, a weld or an active carry.
+function M.recoverFloor(id,comp)
+    if not alive.of(comp) or remote[id] or hiddenOnBack[id] or flights[id] or M.removed(id) then return false end
+    if alive.of(held) and held:GetAddress()==comp:GetAddress() then return false end
+    if alive.of(comp:GetAttachParent()) then return false end
+    loosen(comp)
+    comp:SetSimulatePhysics(true)
+    comp:WakeAllRigidBodies()
+    return true
+end
 local function freeFlight(comp,v)
     loosen(comp)
     comp:GetOwner():SetActorEnableCollision(true)
@@ -1210,8 +1243,9 @@ function M.settle(id)
     end
     -- On land the copy keeps physics: frozen, the game's grab could not lift it
     -- (2026-11-17). Only the guest's boat is too unsteady for physics.
-    pcall(function() rem.comp:SetCollisionEnabled(3) end)
+    loosen(rem.comp)
     pcall(function() rem.comp:SetSimulatePhysics(true) end)
+    pcall(function() rem.comp:WakeAllRigidBodies() end)
     log("föremål %s vilar hos ägaren, ligger här med fysik: %s", id, where(rem.comp))
     revealOutput(owner, "vilar hos den andra")
 end
@@ -1419,12 +1453,15 @@ local stuckSeen, stuckPass, lastStuckScan = {}, nil, -100
 
 local function stuckCheck(a, pass)
     local l = a:K2_GetActorLocation()
+    local root=a.RootComponent
+    if alive.of(root) and not pass.busy[root:GetAddress()] and a:GetActorEnableCollision() then
+        pass.positions[a:GetAddress()]={X=l.X,Y=l.Y,Z=l.Z,t=now(),name=a:GetFullName()}
+    end
     local near = false
     for _, c in ipairs(pass.boats) do
         if (c.X - l.X) ^ 2 + (c.Y - l.Y) ^ 2 < STUCK_NEAR ^ 2 then near = true break end
     end
     if not near then return end
-    local root = a.RootComponent
     if not alive.of(root) or pass.busy[root:GetAddress()] or root:IsSimulatingPhysics(FName("None")) then return end
     local pa = root:GetAttachParent()
     if alive.of(pa) or not a:GetActorEnableCollision() then return end
@@ -1455,12 +1492,11 @@ local function freeStuckOnBoat()
         for _, b in pairs(require("boat").list()) do
             pcall(function() boats[#boats + 1] = b:K2_GetActorLocation() end)
         end
-        if #boats == 0 then return end
         local busy = {}
         for _, rem in pairs(remote) do pcall(function() busy[rem.comp:GetAddress()] = true end) end
         local grabbedComp = grabbed()
         if grabbedComp then busy[grabbedComp:GetAddress()] = true end
-        stuckPass = { list = FindAllOf("BP_DynamicMeshActor_C") or {}, i = 1, boats = boats, busy = busy, seen = {}, freed = 0, fastened = 0 }
+        stuckPass = { positions={}, list = FindAllOf("BP_DynamicMeshActor_C") or {}, i = 1, boats = boats, busy = busy, seen = {}, freed = 0, fastened = 0 }
         return
     end
     local pass = stuckPass
@@ -1471,6 +1507,7 @@ local function freeStuckOnBoat()
     end
     pass.i = last + 1
     if pass.i <= #pass.list then return end
+    beforeGrab=pass.positions
     stuckSeen, stuckPass = pass.seen, nil
     if pass.freed + pass.fastened > 0 then
         log("frusna bitar i båten: %d fick fysik, %d fästa i skrovet", pass.freed, pass.fastened)
@@ -1486,7 +1523,18 @@ function M.tick()
         end
         bodyKey=key
     end
+    if M.retryMoves then M.retryMoves() end
     if M.recheck then M.recheck() end
+    local crew=require("crew")
+    if crew.paused then
+        -- The pause menu stops local physics. A stopped clock is not a
+        -- landing, release or change of ownership. Keep the stream alive.
+        if heldId and alive.of(held) then pcall(sendProp,wire(heldId),held) end
+        for id,w in pairs(watching) do
+            if alive.of(w.comp) then pcall(sendProp,id,w.comp) end
+        end
+        return
+    end
     for id,f in pairs(flights) do if now()>=f.untilT then M.finishFlight(id,true) end end
     local okSt, errSt = pcall(freeStuckOnBoat)
     if not okSt then log("frusna bitar: %s", tostring(errSt)) end
@@ -1539,7 +1587,7 @@ function M.tick()
             end
             held, heldId, weldSent = comp, id, false
             if id and (wire(id):match("^%-?%d+$") or id:match("^u[hgjk]%d+$")) then
-                local okI, fp = pcall(identOf, comp:GetOwner())
+                local okI, fp = pcall(identOf, comp:GetOwner(), true)
                 if okI and fp then identLeft[wire(id)] = { fp = fp, n = 5 } end
             end
             -- A crate the mod welded keeps the welded collision when grabbed
@@ -1636,7 +1684,8 @@ function M.tick()
     end
 
     for id, rem in pairs(remote) do
-        if now() - rem.lastUpdate > REMOTE_TIMEOUT then
+        local seat=rem.sender and crew.peers[rem.sender]
+        if now() - rem.lastUpdate > REMOTE_TIMEOUT and not (seat and seat.paused and seat.last and now()-seat.last<2) then
             M.takeOver(id)
         end
     end
@@ -1675,35 +1724,43 @@ end
 -- Physics moved a few pieces metres apart in the bench (median 3 m), most stayed
 -- within centimetres.
 local IDENT_RADIUS = 300
-local function resolveIdent(id, pc, tag, x, y, z)
+local function resolveIdent(id, pc, tag, x, y, z, moving)
     local className, item = (tag or ""):match("^@([^@]+)@(.+)$")
     x, y, z = tonumber(x), tonumber(y), tonumber(z)
     if not (className and item and x and y and z) then return nil end
     -- Anonymous map crates are often stacked side by side. A repeated
     -- removal must not fall through to a neighbour or a player drop.
+    local matchName=moving and movingName or itemName
     local anonymous=id=="0" and item:match("^DA_")
     local radius=anonymous and (item:match("^DA_ItemLoot_Crate") and 20 or 35) or IDENT_RADIUS
     local owner = alive.of(pc) and pc:GetOwner()
-    if alive.of(owner) and owner:GetClass():GetFName():ToString()==className and itemName(owner)==item then
+    if alive.of(owner) and owner:GetClass():GetFName():ToString()==className and matchName(owner)==item then
         local l=owner:K2_GetActorLocation()
         if aliased[id]==pc or (l.X-x)^2+(l.Y-y)^2+(l.Z-z)^2<=IDENT_RADIUS^2 then return pc end
     end
     local transient=id=="0" or id:match("^u[hgjk]%d+$")
     local best, bestD = nil, radius * radius
+    local bulky=moving and className=="BP_DynamicMeshActor_C" and
+        (item:find("Pallet",1,true) or item:find("Bed",1,true) or item:lower():find("mattress",1,true))
+    local far,count=nil,0
     for _, a in ipairs(FindAllOf(className) or {}) do
         if alive.of(a) and not removedZero[a:GetAddress()] then
             local l = a:K2_GetActorLocation()
             local d = (l.X - x) ^ 2 + (l.Y - y) ^ 2 + (l.Z - z) ^ 2
-            if d < bestD then
+            if d < bestD or (bulky and d<550^2) then
                 local apc = a:GetComponentByClass(StaticFindObject(PERSIST_CLASS))
                 local aid = alive.of(apc) and idOf(apc)
                 local free = aid and not pairedLocal[aid] and not ownNew[aid]
-                if alive.of(apc) and ((free and not anonymous) or (not aid and transient and not looseIds[looseName(a)])) and itemName(a)==item then
-                    best, bestD = apc, d
+                local zero=not aid and (transient or moving) and not looseIds[looseName(a)]
+                local busy=moving and held and alive.of(held) and held:GetOwner():GetAddress()==a:GetAddress()
+                if not busy and alive.of(apc) and ((free and not anonymous) or zero) and matchName(a)==item then
+                    if d<bestD then best,bestD=apc,d
+                    else far,count={apc,d},count+1 end
                 end
             end
         end
     end
+    if not best and count==1 then best,bestD=far[1],far[2] end
     if not best then
         log("id %s: %s finns inte här inom %d cm (%s med id:t)", id, item, radius,
             alive.of(owner) and tostring(itemName(owner)) or "inget")
@@ -1711,7 +1768,7 @@ local function resolveIdent(id, pc, tag, x, y, z)
         return nil
     end
     local bid = idOf(best)
-    if id~="0" and not bid and transient then
+    if id~="0" and not bid and (transient or moving) then
         identNone[id]=nil
         M.aliasLoose(id,best)
     elseif id ~= "0" and bid then
@@ -1936,7 +1993,6 @@ local function handleWeld(msg)
         log("svetsning %s på %s/%s: hittar inte %s", id, pid, compName, alive.of(root) and "föräldern" or "föremålet")
         return
     end
-    remote[id] = nil
     local kml = StaticFindObject(KML)
     local loc = { X = tonumber(msg[6]), Y = tonumber(msg[7]), Z = tonumber(msg[8]) }
     local rot = Rot(tonumber(msg[9]), tonumber(msg[10]), tonumber(msg[11]))
@@ -1947,6 +2003,8 @@ local function handleWeld(msg)
         kml:ComposeRotators(rot, parent:K2_GetComponentRotation()), false, {}, true)
     boxQuiet[root:GetAddress()] = now() + 2
     local attached, welded = weldInto(root, parent)
+    remote[id]=nil
+    if not attached then pcall(M.recoverFloor,id,root) end
     log("svetsar %s på %s/%s: fäst %s, svetsad %s, %s", id, powner:GetFullName(), compName, tostring(attached), tostring(welded), physState(root))
     revealOutput(owner, "svetsad hos den andra")
 end
@@ -2031,12 +2089,33 @@ function M.frame()
             local ok = pcall(function()
                 if alive.of(rem.comp) then place(rem, t) else remote[id] = nil end
             end)
-            if not ok then remote[id] = nil end
+            if not ok then
+                remote[id]=nil
+                pcall(M.recoverFloor,id,rem.comp)
+            end
         end
     end
 end
 
 -- drops.lua: the copy of the peer's drop is linked; what came before it is applied.
+-- Keep the fingerprint separate from the most recent pose, since most
+-- packets carry only coordinates. Limit scans when a level is unloaded.
+function M.retryMoves()
+    local t=now()
+    for id,entry in pairs(identLeft) do
+        if entry.next and t-entry.next>30 then identLeft[id]=nil end
+    end
+    for id,e in pairs(early) do
+        if t-e.t>EARLY_SECONDS or M.removed(id) then early[id]=nil
+        elseif e.ident and t>=e.retry then
+            local m=e.ident
+            e.retry=t+2
+            if resolveIdent(id,findById(id),m[12],m[13],m[14],m[15],true) then M.claimed(id) end
+            return
+        end
+    end
+end
+
 function M.claimed(id)
     local e = early[id]
     early[id], missing[id] = nil, nil
@@ -2153,11 +2232,15 @@ function M.handle(msg)
     if not rem and M.removed(id) then return true end
     if not rem then
         local pc = findById(id)
-        if (msg[12] or ""):sub(1, 1) == "@" then pc = resolveIdent(id, pc, msg[12], msg[13], msg[14], msg[15]) end
+        local fp=(msg[12] or ""):sub(1,1)=="@"
+        if fp and not (early[id] and early[id].ident and not pc) then
+            pc=resolveIdent(id,pc,msg[12],msg[13],msg[14],msg[15],true)
+        end
         local owner = alive.of(pc) and pc:GetOwner()
         local root = alive.of(owner) and owner.RootComponent
         if not alive.of(root) then
             noteEarly(id, "pose", msg)
+            if fp and not early[id].ident then early[id].ident,early[id].retry=msg,now()+.5 end
             if not missing[id] then missing[id] = true log("föremål %s saknas här", id) end
             return true
         end
@@ -2213,7 +2296,7 @@ function M.peerJoined()
     for _ in pairs(ownNew) do n = n + 1 end
     for _ in pairs(toPeer) do n = n + 1 end
     aliased, pairedLocal, ownNew, toPeer, removedByPeer = {}, {}, {}, {}, {}
-    identLeft, identNone = {}, {}
+    identLeft, identNone,beforeGrab = {}, {},{}
     remote, missing, early = {}, {}, {}
     log("föremål: gästen får världen, %d egna märken och parningar glömda", n)
 end
@@ -2231,7 +2314,7 @@ function M.reset()
     persistComps, byId, indexed, lastScan = {}, {}, {}, -100
     aliased, pairedLocal, ownNew, toPeer, removedByPeer = {}, {}, {}, {}, {}
     detached, boundsCache, watching, lastReweld, onBack, goneAt = {}, {}, {}, {}, {}, {}
-    hiddenOutput, identLeft, identNone, removedZero = {}, {}, {}, {}
+    hiddenOutput, identLeft, identNone, removedZero,beforeGrab = {}, {}, {}, {},{}
     muteUntil, stampOffset, goneQueue, reloadWait = 0, {}, {}, {}
     boxes, boxListAt, boxPollAt, boxSeen, boxQuiet = {}, -100, -100, {}, {}
     live, paused = false, false

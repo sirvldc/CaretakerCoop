@@ -260,6 +260,10 @@ class Gameplay(unittest.TestCase):
         self.lua.globals().case = "marker"
         self.lua.execute((ROOT / "tests/live_sync.lua").read_text())
 
+    def test_movement_and_body_cable(self):
+        self.lua.globals().case = "movement"
+        self.lua.execute((ROOT / "tests/live_sync.lua").read_text())
+
     def test_passenger_on_construction(self):
         self.lua.globals().case = "passenger"
         self.lua.execute((ROOT / "tests/live_sync.lua").read_text())

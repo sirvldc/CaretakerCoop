@@ -7,6 +7,7 @@ local fxRoot="/Game/ModulesAnimations/MultiTool/"
 local systems={NS_Dismantle_Grind_Sparks=true,NS_Scan_Beam=true}
 for _,suffix in ipairs({"Plastic","Fabric","Rubber","BoltsAndNuts"}) do
     systems["NS_Grind_"..suffix]=true
+    systems["NS_Dismantled_"..suffix.."Pieces"]=true
     systems["NS_Dismantle_Grind_"..suffix]=true
 end
 local copies={}
@@ -79,10 +80,17 @@ function M.sample(p,ai,t)
     local a,b=read(hand,ai,p,1),read(hand,ai,p,2)
     local grab,reach=unit(ai.GrabWeight),unit(ai.ReachAlpha)
     local pitch=math.max(-90,math.min(90,tonumber(ai.Pitch) or 0))
+    local ladder,height="-","-"
+    if ai.IsClimbingLadder or ai.IsUsingLadder then
+        ladder=read(transform,p,ai.CurrentLadderTransform)
+        if ladder:sub(1,1)~="w" then ladder="-" end
+        local z=tonumber(ai.HeightAtLadderStart)
+        if z and math.abs(z-origin(p).Z)<1500 then height=string.format("%.1f",z-origin(p).Z) end
+    end
     return table.concat({string.format("%.2f,%.2f,%.2f,%.0f,%d",unit(ai.CraftWeight),grab,reach,pitch,ai.bHasActiveSlotActor and 1 or 0),
         a,b,grab>.01 and read(transform,p,ai.GrabbedTransformLeft) or "-",
         grab>.01 and read(transform,p,ai.GrabbedTransformRight) or "-",
-        reach>.01 and read(vector,p,ai.ReachTarget) or "-",fx,where},";")
+        reach>.01 and read(vector,p,ai.ReachTarget) or "-",fx,where,ladder,height},";")
 end
 local function decode(s,rotation)
     local mode,x,y,z,q=s:match("^([wl]),([^,]+),([^,]+),([^,]+)(.*)$")
@@ -99,12 +107,19 @@ local function decode(s,rotation)
 end
 function M.parse(s)
     if type(s)~="string" or #s>640 then return end
+    local base,ladder,h=s:match("^(.+);(w,[^;]+);([^;]+)$")
+    if base and select(2,base:gsub(";",""))==7 then s=base else
+        ladder,h=nil,nil
+        if select(2,s:gsub(";",""))==9 then s=s:match("^(.+);%-;[^;]+$") end
+        if not s then return end
+    end
     local w,a,b,l,r,x,fx,v=s:match("^([^;]+);([^;]+);([^;]+);([^;]+);([^;]+);([^;]+);([^;]+);([^;]+)$")
     if not w then return end
     local craft,grab,reach,pitch,slot=w:match("^([^,]+),([^,]+),([^,]+),([^,]+),([01])$")
     if not (num(craft,1) and num(grab,1) and num(reach,1) and num(pitch,90)) then return end
     return {craft=unit(craft),grab=unit(grab),reach=unit(reach),pitch=tonumber(pitch),slot=slot=="1",
         hands={decode(a,true),decode(b,true)},left=decode(l,true),right=decode(r,true),target=decode(x),
+        ladder=ladder and decode(ladder,true),height=num(h,1500) and tonumber(h),
         fx=systems[fx] and fx or nil,point=decode(v)}
 end
 local function position(p,d)
@@ -115,6 +130,10 @@ local function pose(p,d)
     return {Translation=position(p,d),Rotation=d.q,Scale3D={X=1,Y=1,Z=1}}
 end
 function M.apply(ai,p,d)
+    if d.ladder then
+        ai.CurrentLadderTransform=pose(p,d.ladder)
+        if d.height then ai.HeightAtLadderStart=origin(p).Z+d.height end
+    end
     ai.CraftWeight=d.craft
     ai.Pitch=d.pitch
     ai.bHasActiveSlotActor=d.slot
@@ -144,7 +163,12 @@ function M.show(state,p,d)
     if not name then return end
     local loc=position(p,d.point)
     if not alive.of(state.c) then
-        local asset=StaticFindObject(fxRoot..name.."."..name)
+        local path=fxRoot..(name=="NS_Scan_Beam" and "Scan/" or "")..name.."."..name
+        local asset=StaticFindObject(path)
+        if not alive.of(asset) and systems[name] and not M[name] then
+            M[name]=true
+            pcall(function() asset=LoadAsset(path) end)
+        end
         if not alive.of(asset) then return end
         local lib=StaticFindObject("/Script/Niagara.Default__NiagaraFunctionLibrary")
         local c=lib:SpawnSystemAtLocation(p,asset,loc,Rot(0,0,0),{X=1,Y=1,Z=1},false,true,0,false)

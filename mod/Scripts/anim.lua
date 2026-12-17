@@ -26,7 +26,7 @@ end
 
 -- Sending: at most 10 times a second, and only when something changed
 -- (or once a second, so a lost message does not leave the puppet wrong).
-local SEND_EVERY, KEEPALIVE, SPEED_STEP = 0.1, 1.0, 5
+local SEND_EVERY, KEEPALIVE, SPEED_STEP = 0.05, 0.6, 5
 local lastSent, lastSentAt = nil, 0
 
 local function flagsOf(ai)
@@ -36,7 +36,7 @@ local function flagsOf(ai)
     if ai.IsFalling then f = f .. "F" end
     if ai.IsSwimming then f = f .. "W" end
     if ai.IsDiving then f = f .. "D" end
-    if ai.IsClimbingLadder then f = f .. "L" end
+    if ai.IsClimbingLadder or ai.IsUsingLadder then f = f .. "L" end
     if not ai.IsAlive then f = f .. "X" end
     if (ai.CraftWeight or 0) > CRAFT_WEIGHT then f = f .. "B" end
     -- A weapon in the hand (gear.lua sees it at the hand bone).
@@ -70,7 +70,7 @@ function M.fields(pawn)
     local ai = pawn.Mesh:GetAnimInstance()
     if not (ai and ai:IsValid()) then return nil end
     return string.format("%.0f", ai.GroundSpeedForward or 0), string.format("%.0f", ai.GroundSpeedRight or 0),
-        string.format("%.0f", ai.GroundSpeedUp or 0), flagsOf(ai), string.format("%.0f", ai.ClimbLadderSpeed or 0)
+        string.format("%.0f", ai.GroundSpeedUp or 0), flagsOf(ai), string.format("%.3f", ai.ClimbLadderSpeed or 0)
 end
 
 function M.send(pawn, now)
@@ -92,11 +92,11 @@ function M.send(pawn, now)
     local p = lastSent
     local changed = not p or p.frame~=s.frame or p.flags ~= s.flags or math.abs(p.fwd - s.fwd) > SPEED_STEP
         or math.abs(p.right - s.right) > SPEED_STEP or math.abs(p.up - s.up) > SPEED_STEP
-        or math.abs(p.ladder - s.ladder) > SPEED_STEP
+        or math.abs(p.ladder - s.ladder) > .05
     if not changed and now - lastSentAt < KEEPALIVE then return end
     lastSent, lastSentAt = s, now
     net.send("anim", string.format("%.0f", s.fwd), string.format("%.0f", s.right), string.format("%.0f", s.up), s.flags,
-        string.format("%.0f", s.ladder),s.frame)
+        string.format("%.3f", s.ladder),s.frame)
 end
 
 -- Receiving and playing.
@@ -226,7 +226,7 @@ end
 
 -- Every frame with the puppet character. vel is its shown movement in its own
 -- frame (cm/s), delay how far behind the other player it is shown.
-function M.applyPawn(puppet, vel, delay)
+function M.applyPawn(puppet, vel, delay, climbing)
     local ai = puppet.Mesh:GetAnimInstance()
     if not (ai and ai:IsValid()) then return end
     hookPawn()
@@ -255,12 +255,12 @@ function M.applyPawn(puppet, vel, delay)
     local seated = M.seated()
     -- This runs every frame, so the table is only built when the states change:
     -- rebuilding it was seven string searches and a new table each frame.
-    local key = want.flags .. "|" .. (want.ladder or 0) .. "|" .. (seated and "1" or "0")
+    local key = tostring(climbing) .. want.flags .. "|" .. (want.ladder or 0) .. "|" .. (seated and "1" or "0")
     if key ~= overrideKey then
         overrideKey = key
         override = {
             Sprinting = has("S"), IsCrouching = has("C"), IsFalling = has("F"), IsSwimming = has("W"),
-            IsDiving = has("D"), IsClimbingLadder = has("L"), IsUsingLadder = has("L"), ClimbLadderSpeed = want.ladder,
+            IsDiving = has("D"), IsClimbingLadder = climbing or has("L"), IsUsingLadder = climbing or has("L"), ClimbLadderSpeed = want.ladder,
             IsAlive = not has("X"), CraftWeight = has("B") and 1 or 0,
         }
     end

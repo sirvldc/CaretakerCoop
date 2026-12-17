@@ -2,7 +2,7 @@
 local function valid() return true end
 local function nothing() end
 local sent={}
-local net={send=function(...) sent[#sent+1]={...} end}
+local net={slot=2,sender=1,send=function(...) sent[#sent+1]={...} return true end}
 local function named(name,t)
     t=t or {}
     t.IsValid=valid
@@ -43,13 +43,164 @@ local props={findById=function(id)assert(id=="22")return persistent end,wire=fun
 local function player()return pc end
 function StaticFindObject(p) if p=="/Game/I.I" then return item end return p end
 
+local function blueprint()
+    local function loc()return {X=0,Y=0,Z=0} end
+    function Rot() return {} end
+    function RotP() return 0 end
+    owner.K2_GetActorLocation,owner.K2_GetActorRotation=loc,loc
+    owner.FabricationItemOrPattern=item
+    owner.VoyageFabricator={CalculateFabricationRequirements=function(_,_,r)
+        r.ItemsRequired={[item]=13}
+    end}
+    local find=StaticFindObject
+    function StaticFindObject(path) if path=="Crate" then return owner end return find(path) end
+    function FindObjects(_,cls) return cls=="BP_Location_Fabricator_C" and {owner} or {} end
+    return loc
+end
+
+if regression then
+    local t=10
+    local function clock()return t end
+    if regression=="crate" then
+        local boxes=require("boxes")
+        boxes.init(net,nothing,player,clock,props,false)
+        boxes.handle({"boxs","1","22","/Game/I.I=10"})
+        counts=7 -- withdrew three just as another player added two
+        boxes.handle({"boxs","2","22","/Game/I.I=12"})
+        assert(counts==9,"snapshot erased unpolled withdrawal")
+        local req=sent[#sent]
+        assert(req[1]=="boxd" and req[3]=="/Game/I.I=-3" and req[4])
+        counts=10
+        boxes.handle({"boxs","3","22","/Game/I.I=9",req[4]})
+        assert(counts==10 and sent[#sent][3]=="/Game/I.I=1","lost second edit")
+        boxes.handle({"boxs","4","22","/Game/I.I=10",sent[#sent][4]})
+        boxes.handle({"boxs","3","22","/Game/I.I=9",req[4]})
+        assert(counts==10,"stale reply")
+    elseif regression=="helm" then
+        local boat=require("boat")
+        boat.init(net,nothing,player,clock,true)
+        local function drive(slot,seq,x,driving)
+            net.sender=slot
+            local m={"boat",tostring(seq),"id10",x,"1","2","0","30","0","1","0","0","0","0",driving or "1","12","0","0"}
+            boat.handle(m)
+            return boat.ownerSlot.id10
+        end
+        assert(drive(2,100,"5000")==2)
+        assert(drive(3,1,"bad")==2,"invalid packet took helm")
+        assert(drive(3,2,"5050")==2,"second driver displaced active driver")
+        assert(drive(2,1,"5050","0")==2)
+        assert(drive(3,3,"5100")==2,"stale idle packet cleared helm")
+        t=t+2
+        assert(drive(3,4,"5140")==3,"timed out helm")
+        boat.reset()
+        assert(not boat.ownerSlot.id10,"old world owner")
+    elseif regression=="quest" then
+        local q=require("quests")
+        local done,ready=0,false
+        local asset=named("Quest01")
+        local function wrap(x)return {get=function()return x end} end
+        local state={Status=4,TaskProgress={ForEach=nothing}}
+        local map={ForEach=function(_,f)f(wrap({PrimaryAssetName=asset:GetFName()}),wrap(state))end}
+        pc.PlayerState=named("P",{PlayerGameProgress={Quests={QuestState=map}}})
+        function FindObjects()return ready and {asset} or {} end
+        function FindFirstOf()
+            return named("Sub",{CompleteQuest=function()
+                done=done+1
+                if done==1 then return false end
+                state.Status=6
+                return true
+            end})
+        end
+        q.init(net,nothing,player)
+        q.handle({"questdone","1","Quest01"})
+        q.tick(0)
+        ready=true
+        for i=1,5 do q.tick(i*4) end
+        assert(state.Status==6,"lost completion during streaming or failed call")
+        q.handle({"questdone","2","Quest01"})
+        assert(done==2,"awarded twice")
+    elseif regression=="materials" then
+        local b=require("build")
+        b.init(net,nothing,clock,props,nothing,player)
+        b.handle({"givemat","7","blueprint","/Game/I.I=3","9"})
+        assert(counts==10,"unsolicited materials")
+        local loc=blueprint()
+        props.isHost=true
+        net.to=function(...) sent[#sent+1]={...} return true end
+        b.nearest=function(_,tried) return tried[2] and 3 or 2,100 end
+        b.tick()
+        local r=assert(sent[#sent])
+        assert(r[1]==2 and r[2]=="needmat" and r[4]=="/Game/I.I=3")
+        net.sender=2
+        b.handle({"givemat","8","22","",r[6]})
+        t=t+3
+        b.tick()
+        r=sent[#sent]
+        assert(r[1]==3,"second helper starved")
+        local answer={"givemat","9","22","/Game/I.I=3",r[6]}
+        b.handle(answer)
+        net.sender=3
+        b.handle({"givemat","10","22","/Game/I.I=4",r[6]})
+        assert(counts==10,"wrong donor or excess")
+        b.handle(answer)
+        b.handle(answer)
+        assert(counts==13,"failed or replayed valid transfer")
+        props.isHost=false
+        pc.Pawn=named("Pawn",{K2_GetActorLocation=loc})
+        net.to=function()return false end
+        t=t+6
+        b.handle({"needmat","11","22","/Game/I.I=3","","12"})
+        assert(counts==13,"queue failure spent materials")
+        t=t+6
+        net.to=function()return true end
+        b.handle({"needmat","12","22","/Game/I.I=3","","13"})
+        t=t+6
+        b.handle({"needmat","13","22","/Game/I.I=3","","13"})
+        assert(counts==10,"replayed debit")
+    else error(regression) end
+    return
+end
+
 if seat then
     local link=require("bridge")
     link.init(profile)
     local host=seat==1
     local crew,boat=require("crew"),require("boat")
     local boxes,machines,power=require("boxes"),require("machines"),require("power")
-    boxes.init(link,nothing,player,os.clock,props,host)
+    function LoopInGameThreadWithDelay() end
+    local time=10
+    local function clock()return time end
+    local loc=blueprint()
+    local build=require("build")
+    props.isHost=host
+    pc.Pawn.K2_GetActorLocation,pc.Pawn.IsValid=loc,valid
+    owner.GetClass=function() return named("BP_Inventory_Crate") end
+    inv.GetOwner=function()return owner end
+    local find=StaticFindObject
+    function StaticFindObject(path) if path=="Box" then return inv end return find(path) end
+    require("native").all=function()return {inv} end
+    boat.init(link,nothing,player,clock,host)
+    boxes.init(link,nothing,player,clock,props,host)
+    build.init(link,nothing,clock,props,nothing,player)
+    build.nearest=crew.nearest
+    replies,received=0,0
+    function edit(delta)
+        counts=counts+delta
+        time=time+1
+        boxes.tick()
+        link.flush()
+    end
+    function construct(initial)
+        if initial then
+            counts=initial
+            for id,p in pairs(crew.peers) do
+                p.actor=named("Helper",{K2_GetActorLocation=function()return {X=id*100,Y=0,Z=0} end})
+            end
+        end
+        time=time+3
+        build.tick()
+        link.flush()
+    end
     machines.init(link,nothing,player,os.clock,props,boxes,host)
     power.init(link,nothing,player,os.clock,props,nothing,host,nothing)
     crew.init(seat,nothing,player,boxes,nothing)
@@ -61,7 +212,10 @@ if seat then
         link.read(function(id,m)
             if m[1]=="joined" then return end
             if m[1]=="left" then boat.releaseSlot(id) end
-            if m[1]=="bclaim" then boat.fromSlot(id,m) return end
+            link.sender=id
+            if m[1]=="boxs" then received=received+1 end
+            if m[1]=="givemat" then replies=replies+1 end
+            if boat.handle(m) or build.handle(m) then return end
             assert(crew.receive(id,m) or boxes.handle(m) or machines.handle(m) or power.handle(m),m[1])
         end,function(fmt,...) error(string.format(fmt,...)) end)
         link.flush()
@@ -100,7 +254,7 @@ assert(power.handle({"mstate","5","i22","2"}) and state==2)
 assert(power.handle({"mstates","6","i22=3"}) and state==3)
 local build=require("build")
 build.init(net,nothing,os.clock,props,nothing,player)
-assert(build.handle({"givemat","7","blueprint","/Game/I.I=3"}) and counts==7)
+assert(build.handle({"givemat","7","blueprint","/Game/I.I=3"}) and counts==4)
 local completed=0
 local quest=named("Quest01")
 function FindObjects(_,cls) if cls=="VoyageQuest" then return {quest} end return {} end
@@ -111,9 +265,12 @@ function FindFirstOf(cls)
 end
 local quests=require("quests")
 quests.init(net,nothing,player)
-assert(quests.handle({"questdone","8","Quest01"}) and completed==1)
+assert(quests.handle({"questdone","8","Quest01"}) and completed==0) -- wait for an active journal entry
 local boat=require("boat")
-boat.fromSlot(2,{"bclaim","1","id10"})
-boat.fromSlot(3,{"bclaim","1","id11"})
+boat.init(net,nothing,player,os.clock,true)
+net.sender=2
+boat.handle({"bclaim","1","id10"})
+net.sender=3
+boat.handle({"bclaim","1","id11"})
 boat.releaseSlot(2)
 assert(not boat.ownerSlot.id10 and boat.ownerSlot.id11==3)

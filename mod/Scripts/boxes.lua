@@ -227,10 +227,21 @@ local function setLid(owner, closed)
     pcall(function() if closed then owner:Close() else owner:Open() end end)
 end
 
-local function sendFull(id, inv, k)
+local function sendFull(id, inv, k, ack)
     local c = counts(inv)
     k.counts, k.fp = c, fingerprint(inv)
-    net.send("boxs", props.wire(id), encode(c))
+    net.send("boxs", props.wire(id), encode(c), ack)
+end
+
+-- Serialize each guest's edits to a given crate. Other guests' replies may
+-- arrive first. Their edits will also be included in our host acknowledgement.
+local requestId=0
+local function submit(id,k,d)
+    requestId=requestId+1
+    local tag=net.slot..":"..requestId
+    if not net.send("boxd",props.wire(id),encode(d),tag) then return false end
+    k.waiting,k.asked=tag,now()
+    return true
 end
 
 local function watch(id, inv, owner)
@@ -249,6 +260,14 @@ local function watch(id, inv, owner)
         k.closed = closed
         net.send("boxlid", props.wire(id), closed and 1 or 0)
     end
+    if k.waiting then
+        if now()-k.asked > ASK_AGAIN then
+            -- Re-read without spending the delta a second time.
+            k.asked=now()
+            net.send("boxq",props.wire(id),k.waiting)
+        end
+        return
+    end
     if k.pending then
         if now() - k.asked > ASK_AGAIN then k.asked = now() net.send("boxq", props.wire(id)) end
         return
@@ -259,13 +278,13 @@ local function watch(id, inv, owner)
     k.inspected=now()
     local c = counts(inv)
     local d, any = diff(k.counts, c)
-    k.counts, k.fp = c, fp
-    if not any then return end
-    if isHost then
-        net.send("boxs", props.wire(id), encode(c))
-    else
-        net.send("boxd", props.wire(id), encode(d))
+    if any then
+        if isHost then
+            if not net.send("boxs",props.wire(id),encode(c)) then return end
+        elseif not submit(id,k,d) then return end
     end
+    k.counts,k.fp=c,fp
+    if not any then return end
     log("lådor: %s ändrad hos mig: %s", id, encode(d))
 end
 
@@ -322,6 +341,14 @@ function M.init(netModule, logFn, localPCFn, nowFn, propsModule, host)
     net, log, localPC, now, props, isHost = netModule, logFn, localPCFn, nowFn, propsModule, host
 end
 
+function M.releaseSlot(id)
+    if id==1 then
+        for _,k in pairs(known) do
+            k.seq,k.waiting,k.pending,k.asked=nil,nil,true,-100
+        end
+    end
+end
+
 function M.reset()
     candidates, known, lastScan, lastPoll, invCache = {}, {}, -100, -100, {}
     namedKept = {}
@@ -371,17 +398,30 @@ function M.handle(msg)
         k.closed = closed
         setLid(owner, closed)
     elseif kind == "boxq" and isHost then
-        sendFull(localId, inv, k)
+        sendFull(localId, inv, k, msg[4])
     elseif kind == "boxd" and isHost then
         local d = decode(msg[4])
         -- The guest may have opened it first and spawned its own loot.
         pcall(function() owner.InitialLootSpawned = true end)
         local short = apply(inv, d)
         log("lådor: gästen ändrade %s: %s%s", localId, msg[4] or "", short > 0 and (" (" .. short .. " fick inte plats)") or "")
-        sendFull(localId, inv, k)
+        sendFull(localId, inv, k, msg[5])
     elseif kind == "boxs" and not isHost then
-        local target = decode(msg[4])
-        local d, any = diff(counts(inv), target)
+        local seq=tonumber(msg[2])
+        if not seq or (k.seq and seq<=k.seq) then return true end
+        if k.waiting and msg[5]~=k.waiting then return true end
+        k.seq,k.waiting=seq,nil
+        local current=counts(inv)
+        local target=decode(msg[4])
+        local edits,changed=diff(k.counts,current)
+        if changed then
+            -- Include edits made between polls or while waiting for our receipt.
+            if not submit(localId,k,edits) then return true end
+            for path,n in pairs(edits) do
+                target[path]=math.max(0,(target[path] or 0)+n)
+            end
+        end
+        local d, any = diff(current, target)
         if any then
             local short = apply(inv, d)
             log("lådor: %s satt som värdens: %s%s", localId, encode(d), short > 0 and (" (" .. short .. " gick inte)") or "")

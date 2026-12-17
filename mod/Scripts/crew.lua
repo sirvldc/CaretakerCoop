@@ -51,10 +51,10 @@ function M.primary()
     if M.peers[1] and valid(M.peers[1].actor) then return M.peers[1].actor end
     for _,p in pairs(M.peers) do if valid(p.actor) then return p.actor end end
 end
-function M.nearest(location)
+function M.nearest(location,excluded)
     local best,distance
     for id,p in pairs(M.peers) do
-        if valid(p.actor) then
+        if valid(p.actor) and not (excluded and excluded[id]) then
             local l=p.actor:K2_GetActorLocation()
             local d=(l.X-location.X)^2+(l.Y-location.Y)^2+(l.Z-location.Z)^2
             if not distance or d<distance then best,distance=id,d end

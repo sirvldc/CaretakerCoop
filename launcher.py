@@ -179,8 +179,32 @@ def move_loader(src, dst):
 
 
 UPGRADES = {
-    "session.lua": "772bfe4da3bffe94425a268530e12b67d87254891051639261c7e44be764a535",
-    "quests.lua": "1a8987567f272d4d4171ffcc01bd3bd9b7681ece225ed2fbb5b7fa4c6af7e109",
+    "boat.lua": {
+        "dd86ab69e7af2d64539e856cf33561c1d3063281a09fc324d6cd16e14400217e",
+    },
+    "boxes.lua": {
+        "a619b8dcee303059d808816d71099d3e00a40941d39c182b07b0a9382bd5391c",
+    },
+    "bridge.lua": {
+        "a0a2b19b5120b75221ace26c2fdc0d3ee2e03c266dfb70c2bf835d50ac545085",
+    },
+    "build.lua": {
+        "9c06528d55180158794d7c939e30109da271c3099367ef6f275f2a254a6b7adc",
+    },
+    "crew.lua": {
+        "14a3e9115636de45b8242d4d1711e19d4dd731baf436b35a5abec7b4dec86905",
+    },
+    "peerinv.lua": {
+        "14cc3a8a95fcce1c043e8decb51515bf518b4014534c03868c3b07646493037d",
+    },
+    "quests.lua": {
+        "2d51e9e47323d3781e95bff5fb198c4c57ef4cc804bdb6349b31c9a458347f78",
+        "1a8987567f272d4d4171ffcc01bd3bd9b7681ece225ed2fbb5b7fa4c6af7e109",
+    },
+    "session.lua": {
+        "18da5181cf12cde22be039d8c11966bb017106d60440afdae5adb14e8fa43454",
+        "772bfe4da3bffe94425a268530e12b67d87254891051639261c7e44be764a535",
+    },
 }
 
 
@@ -203,7 +227,7 @@ def install(binary):
             if (
                 not old.is_file()
                 or old.resolve() != old.absolute()
-                or digest(old) != UPGRADES.get(src.name)
+                or digest(old) not in UPGRADES.get(src.name, set())
             ):
                 raise RuntimeError(
                     "Different scripts detected. Use Remove loader first. Existing files are archived."

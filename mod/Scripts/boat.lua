@@ -2116,6 +2116,9 @@ end
 local driveLogAt = 0
 
 function M.tick()
+    for key, since in pairs(M.lastOwnerUpdate) do
+        if now()-since > 2 then M.releaseBoat(key) end
+    end
     scan()
     pcall(orderTicks)
     local okG, errG = pcall(guardHull)
@@ -2135,6 +2138,7 @@ function M.tick()
             myKey, myBoat = nil, nil
         end
     end
+    if myKey ~= tickMyKey then M.helmSince = now() end
     tickMyKey = myKey
     if myKey and not boats[myKey] then boats[myKey] = myBoat end
     for key, actor in pairs(boats) do
@@ -2176,7 +2180,7 @@ function M.tick()
                 end
                 setOwnMovement(key, actor, true)
                 peerAuthority[key] = false
-                M.ownerSlot[key] = nil
+                M.ownerSlot[key], M.lastOwnerUpdate[key] = nil,nil
                 if usable(key, actor) then pcall(updateHold, key, actor, true) end
                 sendState(key, actor, true)
             elseif not M.peerControls(key) then
@@ -2209,7 +2213,7 @@ function M.claim(why)
                 log("båt %s: %s, gas %.3f kvar här, tar inte över", key, why, control(actor, "GetThrottleActual"))
             else
                 peerAuthority[key] = false
-                M.ownerSlot[key] = nil
+                M.ownerSlot[key], M.lastOwnerUpdate[key] = nil,nil
                 -- Moored a moment ago (the line list is from before this change): hold it
                 -- here at once, hull physics staying off. Turned on and off again a second
                 -- later, it shook against the quay at each handover; and pulling the last
@@ -2231,21 +2235,39 @@ function M.claim(why)
     end
 end
 
-M.ownerSlot = {}
-function M.fromSlot(slot,msg)
-    local key=msg[3]
-    if not key then return end
-    if msg[1]=="bclaim" or msg[15]=="1" or M.ownerSlot[key]==nil then
-        if M.ownerSlot[key]~=slot then remote[key],clockOffset[key]=nil,nil end
-        M.ownerSlot[key]=slot
+M.ownerSlot, M.lastOwnerUpdate = {}, {}
+function M.releaseBoat(key)
+    remote[key], clockOffset[key], peerAuthority[key] = nil,nil,nil
+    M.ownerSlot[key], M.lastOwnerUpdate[key], catchup[key] = nil,nil,nil
+    local actor = boats[key]
+    if isHost and actor and actor:IsValid() and not hold[key] then
+        pcall(setHullPhysics,key,actor,true)
+        pcall(setOwnMovement,key,actor,true)
     end
 end
+
 function M.releaseSlot(slot)
     for key,id in pairs(M.ownerSlot) do
-        if id==slot then
-            remote[key],clockOffset[key],M.ownerSlot[key],peerAuthority[key]=nil,nil,nil,nil
-        end
+        if id==slot then M.releaseBoat(key) end
     end
+end
+
+-- Validate a complete pose before changing driver or clearing interpolation.
+function M.acceptOwner(key, driving, claim)
+    local slot, t = net.sender, now()
+    if not slot or not key or key=="" then return false end
+    local owner, r = M.ownerSlot[key], remote[key]
+    if tickMyKey == key then
+        -- Simultaneous local grabs resolve to the lower seat during startup.
+        if not driving or slot >= net.slot or t-M.helmSince > 0.25 then return false end
+    end
+    if owner ~= slot then
+        if not driving and not claim and (owner or slot~=1 or peerAuthority[key]==false) then return false end
+        if owner and r and r.driving and t-r.t<1 then return false end
+        remote[key],clockOffset[key]=nil,nil
+    end
+    M.ownerSlot[key],M.lastOwnerUpdate[key]=slot,t
+    return true
 end
 function M.handle(msg)
     if msg[1] == "bctl" then
@@ -2255,7 +2277,7 @@ function M.handle(msg)
     if msg[1] == "bhp" then
         local key, h = msg[3], tonumber(msg[4])
         local actor = boats[key]
-        if h and actor and actor:IsValid() and M.peerControls(key) then
+        if h and actor and actor:IsValid() and M.peerControls(key) and (M.ownerSlot[key] or 1)==net.sender then
             pcall(function()
                 local d = actor.DestructibleObjectComponent
                 if math.abs(d.Health - h) >= 1 then
@@ -2267,6 +2289,7 @@ function M.handle(msg)
         return true
     end
     if msg[1] == "bclaim" then
+        if not M.acceptOwner(msg[3],false,true) then return true end
         if peerAuthority[msg[3]] ~= true then
             peerAuthority[msg[3]] = true
             log("båt %s: den andra tog över (förtöjning), den andra styr", msg[3])
@@ -2275,12 +2298,21 @@ function M.handle(msg)
     end
     if msg[1] ~= "boat" then return false end
     local seq, key = tonumber(msg[2]), msg[3]
-    if M.ownerSlot[key] and M.ownerSlot[key]~=net.sender then return true end
+    if not seq or not key then return true end
     local prev = remote[key]
-    if prev and seq and seq <= prev.seq and seq > prev.seq - 50 then return true end
+    if prev and M.ownerSlot[key]==net.sender and seq<=prev.seq then return true end
     local n = {}
-    for i = 4, 13 do n[i] = tonumber(msg[i]) end
-    if not (n[4] and n[5] and n[6] and n[8]) then return true end
+    for i=4,18 do
+        n[i]=tonumber(msg[i])
+        if not n[i] or math.abs(n[i])>=1e9 then return true end
+    end
+    if msg[15]~="1" and msg[15]~="0" then return true end
+    local last = prev and prev.buf[#prev.buf]
+    if last and math.abs(n[4]) < 500 and math.abs(n[5]) < 500 and (last.x - n[4]) ^ 2 + (last.y - n[5]) ^ 2 > 2000 * 2000 then
+        return true
+    end
+    if not M.acceptOwner(key,msg[15]=="1",false) then return true end
+    prev=remote[key]
     if msg[15] == "1" and peerAuthority[key] ~= true then
         peerAuthority[key] = true
         log("båt %s: den andra kör, den andra styr", key)
@@ -2293,12 +2325,6 @@ function M.handle(msg)
     if not clockOffset[key] or off < clockOffset[key] then clockOffset[key] = off end
     local buf = (prev and prev.buf) or {}
     if #buf > 0 and st < buf[#buf].st - 5 then buf = {} end   -- sender restarted
-    -- A hull read at the origin while its level loads again (see sendState), from
-    -- a sender without that check: not followed.
-    local last = buf[#buf]
-    if last and math.abs(n[4]) < 500 and math.abs(n[5]) < 500 and (last.x - n[4]) ^ 2 + (last.y - n[5]) ^ 2 > 2000 * 2000 then
-        return true
-    end
     buf[#buf + 1] = { st = st, off = off, x = n[4], y = n[5], z = n[6], pitch = n[7] or 0, yaw = n[8], roll = n[9] or 0 }
     while #buf > 30 do table.remove(buf, 1) end
     remote[key] = {
@@ -2319,6 +2345,7 @@ end
 -- world were kept after a reload, and the host's boat tick took 140 ms
 -- from then on (2026-11-21).
 function M.reset()
+    M.ownerSlot, M.lastOwnerUpdate, M.helmSince = {}, {}, nil
     lastPlaced, tickMyKey = {}, nil
     movementOff, clockOffset, catchup, orderedBoats, hold, rest, hulls = {}, {}, {}, {}, {}, {}, {}
     boats, lastScan, remote, peerAuthority, described, lastPawnClass, bodies, bodySearch, lastSent = {}, -100, {}, {}, {}, nil, {}, {}, {}

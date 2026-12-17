@@ -50,8 +50,11 @@ local function dispatch(id,m)
         -- Existing peers still use their aliases when another player joins.
         return
     end
-    if m[1]=="left" then world.boat.releaseSlot(id) end
-    if m[1]=="boat" or m[1]=="bclaim" then world.boat.fromSlot(id,m) end
+    if m[1]=="left" then
+        world.boat.releaseSlot(id)
+        world.boxes.releaseSlot(id)
+        world.build.releaseSlot(id)
+    end
     if crew.receive(id,m) then return end
     for _,name in ipairs(ordered) do
         if world[name].handle(m) then return end

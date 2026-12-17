@@ -18,9 +18,8 @@ local POLL_SECONDS = 3
 local STATUS = { [0] = "None", "Available", "Unavailable", "Starting", "InProgress", "Ready", "Completed", "Failed", "Aborted" }
 
 local net, log, localPC
-local applied = {}          -- quest name -> true: completed here on the other's word
-local appliedTask = {}      -- "quest#task" -> true: task completed here on the other's word
-local otherTasks = {}       -- quest name -> { [task index] = true } done in the other game
+-- Keep incoming work across level streaming. Only the journal can confirm it.
+local pending, otherTasks, nextShare = {}, {}, 0
 local lastPoll = -100
 local known                 -- quest name -> "status tasks", nil until the first read
 local RECYCLING = "DA_Quest_Main_NEW_Rags_to_Riches"
@@ -107,44 +106,50 @@ local function tasksOf(s)
     return out
 end
 
--- Every task that is not optional done here or in the other game: the quest is done.
-local function unionDone(name)
-    local theirs = otherTasks[name]
-    if not theirs or applied[name] then return end
-    if known and known[name] and known[name]:sub(1, 9) == "Completed" then return end
+local function reconcile(name, status, t)
+    if status:match("^Completed") then
+        pending[name], otherTasks[name] = nil, nil
+        return
+    end
+    if not (status:match("^InProgress") or status:match("^Ready")) then return end
+    local tasks = otherTasks[name]
+    if not (pending[name] or tasks) then return end
     local quest = questAsset(name)
     local sub = FindFirstOf("VoyageQuestSubsystem")
     if not (quest and sub and sub:IsValid()) then return end
-    local qo = sub:GetQuestObject(localPC(), quest)
-    if not (qo and qo:IsValid()) then return end
-    local need, missing = 0, 0
-    quest.TasksArray:ForEach(function(i, t)
-        if t:get().bOptional then return end
-        need = need + 1
-        if not (theirs[i - 1] or qo:IsTaskCompleted(i - 1)) then missing = missing + 1 end
-    end)
-    if need == 0 or missing > 0 then return end
-    applied[name] = true
-    local res = sub:CompleteQuest(localPC(), quest, false)
-    log("uppdrag %s: alla uppgifter klara hos någon av oss, klaras här: %s", name, tostring(res))
-    net.send("questdone", name)
-end
-
-local function handleTask(name, idx)
-    otherTasks[name] = otherTasks[name] or {}
-    otherTasks[name][idx] = true
-    local key = name .. "#" .. idx
-    local ok, res = pcall(function()
-        if taskDone(name, idx) then return "redan klar" end
-        local quest = questAsset(name)
-        local sub = FindFirstOf("VoyageQuestSubsystem")
-        if not (quest and sub and sub:IsValid()) then return "finns inte här" end
-        appliedTask[key] = true
-        return tostring(sub:CompleteTask(localPC(), quest, idx))
-    end)
-    log("uppdrag %s: uppgift %d klar hos den andra, klaras här: %s", name, idx, ok and res or tostring(res))
-    local okU, errU = pcall(unionDone, name)
-    if not okU then log("uppdrag %s: %s", name, tostring(errU)) end
+    if not pending[name] then
+        local qo = sub:GetQuestObject(localPC(), quest)
+        if not (qo and qo:IsValid()) then return end
+        local required, missing, todo = 0, 0, {}
+        -- Never call an engine method on an unverified remote array index.
+        quest.TasksArray:ForEach(function(i, entry)
+            local idx = i-1
+            local done = qo:IsTaskCompleted(idx)
+            if tasks[idx] and not done and tasks[idx] <= t then todo[#todo+1]=idx end
+            if not entry:get().bOptional then
+                required = required+1
+                if not done and not tasks[idx] then missing = missing+1 end
+            end
+        end)
+        if required == 0 or missing > 0 then
+            for _,idx in ipairs(todo) do
+                -- Some BP tasks return success without changing the quest.
+                -- Keep their evidence for the union, without replaying effects.
+                tasks[idx] = t+6
+                local result = sub:CompleteTask(localPC(), quest, idx)
+                if result then tasks[idx] = math.huge end
+                log("quest %s task %d requested: %s", name,idx,tostring(result))
+            end
+            return
+        end
+        pending[name]=0
+    end
+    if pending[name] <= t then
+        pending[name]=t+6
+        local result = sub:CompleteQuest(localPC(),quest,false)
+        log("quest %s completion requested: %s",name,tostring(result))
+        if result then pending[name]=t+30 end
+    end
 end
 
 function M.handle(msg)
@@ -155,6 +160,10 @@ function M.handle(msg)
         end
         return true
     end
+    if msg[1] ~= "questtask" and msg[1] ~= "questdone" then return false end
+    local name=msg[3]
+    if not name or #name > 160 or not name:match("^[%w_%-]+$") then return true end
+    if known and known[name] and known[name]:match("^Completed") then return true end
     if msg[1] == "questtask" then
         local i = tonumber(msg[4])
         if not (msg[3] and i and i%1 == 0 and i >= 0 and i <= 255) then return true end
@@ -162,20 +171,11 @@ function M.handle(msg)
             if i > 2 then return true end
             received[i] = 10
         end
-        handleTask(msg[3], i)
-        return true
+        otherTasks[name]=otherTasks[name] or {}
+        otherTasks[name][i]=otherTasks[name][i] or 0
+    else
+        pending[name]=pending[name] or 0
     end
-    if msg[1] ~= "questdone" then return false end
-    local name = msg[3]
-    if known and known[name] and known[name]:sub(1, 9) == "Completed" then return true end
-    applied[name] = true
-    local ok, res = pcall(function()
-        local quest = questAsset(name)
-        local sub = FindFirstOf("VoyageQuestSubsystem")
-        if not (quest and sub and sub:IsValid()) then return "finns inte här" end
-        return tostring(sub:CompleteQuest(localPC(), quest, false))
-    end)
-    log("uppdrag %s: klart hos den andra, klaras här: %s", name, ok and res or tostring(res))
     return true
 end
 
@@ -196,39 +196,34 @@ function M.tick(t)
         for name, s in pairs(now) do n = n + 1 list[#list + 1] = name .. " " .. s end
         table.sort(list)
         log("uppdrag: %d i världen: %s", n, table.concat(list, "; "))
-        known = now
-        return
     end
-    for name, s in pairs(now) do
-        if known[name] ~= s then
-            log("uppdrag %s: %s -> %s", name, known[name] or "ny", s)
-            if s:sub(1, 9) == "Completed" and not applied[name] then
-                net.send("questdone", name)
-            elseif known[name] then
-                local before = tasksOf(known[name])
-                for idx, n in pairs(tasksOf(s)) do
-                    local key = name .. "#" .. idx
-                    if n > (before[idx] or 0) and not appliedTask[key] then
-                        local okT, done = pcall(taskDone, name, idx)
-                        if okT and done then
-                            appliedTask[key] = true
-                            net.send("questtask", name, idx)
-                        end
+    local refresh = t >= nextShare
+    if refresh then nextShare = t+15 end
+    for name,s in pairs(now) do
+        local before=known and known[name]
+        if before ~= s and known then log("quest %s: %s -> %s",name,before or "new",s) end
+        -- A peer joining with an older checkpoint missed the original edges.
+        if refresh or before ~= s then
+            if s:match("^Completed") then
+                net.send("questdone",name)
+            elseif s:match("^InProgress") or s:match("^Ready") then
+                for idx,n in pairs(tasksOf(s)) do
+                    if n > 0 then
+                        local okT,done=pcall(taskDone,name,idx)
+                        if okT and done then net.send("questtask",name,idx) end
                     end
                 end
-                if otherTasks[name] then pcall(unionDone, name) end
             end
         end
-    end
-    for name, s in pairs(known) do
-        if now[name] == nil then log("uppdrag %s: %s -> borta", name, s) end
+        local okQ,errQ=pcall(reconcile,name,s,t)
+        if not okQ then log("quest %s pending: %s",name,tostring(errQ)) end
     end
     known = now
 end
 
 function M.reset()
     received, published, nextSnapshot = {}, {}, 0
-    known, lastPoll, applied, appliedTask, questCache, otherTasks = nil, -100, {}, {}, {}, {}
+    known, lastPoll, pending, questCache, otherTasks, nextShare = nil, -100, {}, {}, {}, 0
 end
 
 return M

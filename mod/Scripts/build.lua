@@ -677,6 +677,13 @@ local GIVE_RANGE = 1500     -- cm from the blueprint
 local PLAYER_INVENTORY = 1  -- EVoyageInventoryType::PlayerInventory
 local quietUntil = {}       -- key -> time; a give is on its way, do not ask again yet
 local lastNeed = 0
+local nextRequest, requests, served = 0, {}, {}
+function M.releaseSlot(slot)
+    served[slot]=nil
+    for key,r in pairs(requests) do
+        if r.who==slot then requests[key]=nil end
+    end
+end
 -- When both players had a blueprint needing the same parts, each gave its
 -- parts to the other's and asked them back, every few seconds, for ever
 -- (2026-11-15). The host gives nothing while it is asking for its own; the
@@ -743,6 +750,9 @@ end
 local function askForMaterials()
     if now() - lastNeed < NEED_SECONDS then return end
     lastNeed = now()
+    for key,r in pairs(requests) do
+        if now()-r.at>12 then requests[key]=nil end
+    end
     for path, f in pairs(fabs) do
         -- A blueprint from the save is in both games: only the host asks, or
         -- each would ask the other for the same materials.
@@ -752,12 +762,33 @@ local function askForMaterials()
             -- requirement query has an out parameter that UE4SS never frees
             -- (see boat.moveActor): asked only while they are that close.
             local who,distance
-            if fab and fab:IsValid() then who,distance=M.nearest(fab:K2_GetActorLocation()) end
+            local r=requests[f.key]
+            if fab and fab:IsValid() and not r then
+                local loc=fab:K2_GetActorLocation()
+                f.tried=f.tried or {}
+                who,distance=M.nearest(loc,f.tried)
+                if not who or distance>GIVE_RANGE then
+                    f.tried={}
+                    who,distance=M.nearest(loc)
+                end
+            end
             if who and distance <= GIVE_RANGE then
                 local ok, parts, raw = pcall(missingFor, fab)
                 if ok and (#parts > 0 or #raw > 0) then
-                    lastAsk = now()
-                    net.to(who, "needmat", f.key, encodeItems(parts), encodeItems(raw))
+                    nextRequest=nextRequest+1
+                    local tag=tostring(nextRequest)
+                    local limits={}
+                    for _,list in ipairs({parts,raw}) do
+                        for _,e in ipairs(list) do
+                            local p=pathOf(e.item)
+                            limits[p]=math.max(limits[p] or 0,e.n)
+                        end
+                    end
+                    if net.to(who,"needmat",f.key,encodeItems(parts),encodeItems(raw),tag) then
+                        lastAsk=now()
+                        f.tried[who]=true
+                        requests[f.key]={who=who,tag=tag,limits=limits,at=now()}
+                    end
                 elseif not ok and not M.needReported then
                     M.needReported = true
                     log("bygge-fel (behov): %s", tostring(parts))
@@ -773,9 +804,16 @@ function M.playerInventory()
 end
 local playerInventory = M.playerInventory
 
-local function giveMaterials(key, partsText, rawText)
-    if (quietUntil[key] or 0) > now() then return end
+local function giveMaterials(key, partsText, rawText, tag)
+    local n=tonumber(tag)
+    if not net.sender or not n or n%1~=0 or n<1 or n<=(served[net.sender] or 0) then return end
+    served[net.sender]=n
+    local function decline()
+        net.to(net.sender,"givemat",key,"",tag)
+    end
+    if (quietUntil[key] or 0) > now() then return decline() end
     local function skip(why)
+        decline()
         M.skipLogged = M.skipLogged or {}
         if M.skipLogged[key] ~= why then
             M.skipLogged[key] = why
@@ -816,15 +854,28 @@ local function giveMaterials(key, partsText, rawText)
     if #given == 0 then given = take(decodeItems(rawText)) end
     if #given == 0 then return skip("har inget av det som behövs") end
     quietUntil[key] = now() + 4
-    net.to(net.sender, "givemat", key, encodeItems(given))
+    if not net.to(net.sender,"givemat",key,encodeItems(given),tag) then
+        for _,e in ipairs(given) do inv:AddItems({[e.item]=e.n},true,true,0) end
+        log("construction %s: queue full, returned materials",key)
+        return
+    end
     log("bygge: gav %s till den andras blueprint %s", encodeItems(given), key)
 end
 
-local function receiveMaterials(key, text)
+local function receiveMaterials(key, text, tag)
+    local r=requests[key]
+    if not r or r.tag~=tag or r.who~=net.sender then return end
+    local list,seen=decodeItems(text),{}
+    for _,e in ipairs(list) do
+        if seen[e.path] or e.n<1 or e.n>(r.limits[e.path] or 0) then return end
+        seen[e.path]=true
+    end
+    requests[key]=nil
+    if #list==0 then return end
     local inv = playerInventory()
     if not inv then log("bygge: hittar inte mitt inventarie för givet material") return end
     quietUntil[key] = now() + 4
-    for _, e in ipairs(decodeItems(text)) do
+    for _, e in ipairs(list) do
         local item = StaticFindObject(e.path)
         if item and item:IsValid() then
             local ok, err = pcall(function() inv:AddItems({ [item] = e.n }, true, true, 0) end)
@@ -845,6 +896,8 @@ function M.tick()
 end
 
 function M.reset()
+    requests,served,quietUntil,describeTried={},{},{},{}
+    lastNeed,lastAsk,lastPoll=-100,-100,-100
     fabs, ghosts, M.firstDone = nil, {}, false
     sentLook = {}
     spawnedBy, waitingId = {}, {}
@@ -868,11 +921,11 @@ function M.handle(msg)
         if not ok then log("bygge-fel: %s", tostring(err)) end
         return true
     elseif kind == "needmat" then
-        local ok, err = pcall(giveMaterials, msg[3], msg[4], msg[5])
+        local ok, err = pcall(giveMaterials, msg[3], msg[4], msg[5],msg[6])
         if not ok then log("bygge-fel (ge): %s", tostring(err)) end
         return true
     elseif kind == "givemat" then
-        local ok, err = pcall(receiveMaterials, msg[3], msg[4])
+        local ok, err = pcall(receiveMaterials, msg[3], msg[4],msg[5])
         if not ok then log("bygge-fel (ta emot): %s", tostring(err)) end
         return true
     elseif kind == "built" then

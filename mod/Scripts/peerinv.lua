@@ -237,10 +237,11 @@ local function pollOwn()
     if not inv then return end
     local fp = fingerprint(inv)
     if fp == own.fp and now() - lastOwnSent < RESEND_EVERY then return end
-    own.fp, lastOwnSent = fp, now()
     own.counts = boxes.counts(inv)
     local okS, st = pcall(slotStates, inv)
-    net.send("pinv", boxes.encode(own.counts), okS and encodeStates(st) or "")
+    if net.send("pinv",boxes.encode(own.counts),okS and encodeStates(st) or "",own.receipt) then
+        own.fp,lastOwnSent=fp,now()
+    end
 end
 
 function M.summary()
@@ -249,7 +250,12 @@ function M.summary()
     return fingerprint(inv)
 end
 
+local requestId=0
 local function pollBox()
+    if peer.waiting then
+        if now()-peer.sent < 15 then return true end
+        peer.waiting=nil
+    end
     local a, inv = box()
     if not (a and inv and inv:IsValid()) or not peer.counts then return end
     local fp = fingerprint(inv)
@@ -259,11 +265,15 @@ local function pollBox()
     local okS, st = pcall(slotStates, inv)
     st = okS and st or {}
     local added = encodeStates(addedStates(peer.states or {}, st))
-    peer.counts, peer.fp, peer.states = c, fp, st
     if any then
-        net.send("pinvd", boxes.encode(d), added)
+        requestId=requestId+1
+        local tag=tostring(requestId)
+        if not net.send("pinvd",boxes.encode(d),added,tag) then return true end
+        peer.waiting,peer.sent=tag,now()
         log("kompisens ryggsäck: jag ändrade %s%s", boxes.encode(d), added ~= "" and (", tillstånd " .. added) or "")
     end
+    peer.counts, peer.fp, peer.states = c, fp, st
+    return any
 end
 
 function M.setName(text)
@@ -385,6 +395,9 @@ end
 
 function M.handle(msg)
     if msg[1] == "pinv" then
+        if peer.waiting and peer.waiting==msg[5] then peer.waiting=nil end
+        -- A scheduled refresh must not erase a local transfer before polling.
+        if pollBox() then return true end
         setBox(boxes.decode(msg[3]), msg[4] and decodeStates(msg[4]) or nil)
         return true
     elseif msg[1] == "pinvd" then
@@ -404,7 +417,7 @@ function M.handle(msg)
             end
             log("kompisens ryggsäck: den andra ändrade min: %s%s, %d tillstånd", msg[3] or "", short > 0 and (" (" .. short .. " gick inte)") or "", written)
             -- Send the result even if nothing changed, so the other box is corrected.
-            own.fp = nil
+            own.fp,own.receipt = nil,msg[5]
         end
         return true
     end

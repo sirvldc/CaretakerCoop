@@ -24,6 +24,16 @@ Place the distribution's `ue.zip` next to `launcher.py` for offline loader tests
 
 The ordinary build is for developers. See [EPIC.md](EPIC.md) for the distribution build and opt-in online commands.
 
+## Synchronization in 0.4.3 on 2026-12-17
+
+The overlap tests in `tests/gameplay.lua` reproduced four failures on the previous handlers. An unpolled crate withdrawal disappeared during a refresh, a malformed pose stole the helm, a completion was dropped before its quest loaded, and unsolicited building parts were credited. Run `python tests/test_project.py Gameplay.test_overlap` to exercise the fixes.
+
+The four-VM LAN test now edits the reflected crate through both guest polls. The builder starts with ten parts, two nearer helpers have none and the fourth player has seven. The final counts must be 13, 0, 0 and 4. These use Lua stand-ins and real Rust processes. The test does not render a finished module.
+
+With the current scripts installed and Voyage closed, run `python tests/quest_world.py --steam --sync` against a **disposable** test1 checkpoint at the dock with the anchored barge, three completed quests, Rags to Riches at zero plastic and rubber, and a stack of at least two items. This copies the world, starts one Steam game and scripts a local peer. Wait at least 45 seconds in the world, inspect the journal and backpack, then exit normally. Assertions check records under the printed test directory.
+
+On the test PC, the host accepted one task call from two messages. Plastic progressed from 0 to 4 to 10, rubber stayed at 0 and the mandatory Vessel of Tomorrow departure was still open. The teammate withdrew and returned an electric cable (49, 48, 49). An unrelated material reply added nothing. The anchored barge followed six peer updates and resumed host snapshots after timeout. The received checkpoint matched the host file, and all seven original save and Cloud file hashes were unchanged. This leaves underway sailing, simultaneous last-item withdrawal, interrupted material delivery, module placement and a full multi-PC playthrough open.
+
 ## Launcher update tests
 
 The offline tests use temporary signing keys and cover numeric release ordering, incomplete releases, HTTPS redirects, corrupted data, downgrades, self-test failure and offline fallback. Official builds use the [GitHub releases API](https://docs.github.com/en/rest/releases/releases#list-releases), SHA-256 and [Windows CNG](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptverifysignature) with a pinned ECDSA P-256 public key. Update signatures are separate from Windows Authenticode. Only the standalone EXE is an update payload for either installation format.

@@ -86,8 +86,11 @@ def run():
     src = root / "seed.sav"
     src.write_bytes(bytes.fromhex("c1832a9e") + secrets.token_bytes(2000))
     launch(src)
-    players[2].emit("boxd", "22", "/Game/I.I=-3")
-    players[4].emit("boxd", "22", "/Game/I.I=1")
+    for v in players.values():
+        v.edit(0)
+    wait(lambda: all(v.received >= 3 for i, v in players.items() if i != 1))
+    players[2].edit(-3)
+    players[4].edit(1)
     wait(lambda: all(v.snapshot()[1] == 8 for v in players.values()))
     players[3].emit("fabq", "22", "/Game/I.I", 2)
     players[4].emit("mstate", "i22", 2)
@@ -103,6 +106,14 @@ def run():
     assert all(v.snapshot()[1] == 8 for v in players.values())
     players[3].emit("fabx", "22", "all", 0)
     wait(lambda: all(v.snapshot()[2] == 0 for v in players.values()))
+    # Both nearest helpers lack the part. Only the fourth seat can supply it.
+    for i, n in ((2, 0), (3, 0), (4, 7), (1, 10)):
+        players[i].construct(n)
+    for expected in (1, 2):
+        wait(lambda: players[1].replies == expected)
+        players[1].construct(None)
+    wait(lambda: players[1].replies == 3)
+    assert [v.snapshot()[1] for v in players.values()] == [13, 0, 0, 4]
     check = (
         root
         / "CaretakerCoop"
@@ -127,7 +138,7 @@ def run():
     launch(source)
     assert (processes[1][1] / "handover.txt").read_text() == "seat3"
     print(
-        "PASS four Lua VMs, 12 directions, concurrent container edits, fabricator, power, boat claim and checkpoint promotion"
+        "PASS four Lua VMs, 12 directions, concurrent container edits, fourth-seat construction, fabricator, power, boat claim and checkpoint promotion"
     )
 
 

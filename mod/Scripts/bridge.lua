@@ -1,6 +1,7 @@
 local M={}
 local path,seq,queue,bytes=nil,0,{},0
 function M.init(profile)
+    M.slot=tonumber(profile:match("([1-4])$"))
     path="ue4ss/Mods/CaretakerCoop/io/"..profile.."/"
 end
 function M.status(slots,problem)

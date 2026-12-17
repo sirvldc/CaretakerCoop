@@ -134,7 +134,7 @@ class Installation(unittest.TestCase):
         other = scripts / "session.lua"
         original = other.read_bytes()
         other.write_bytes(b"local edit")
-        with patch.dict(l.UPGRADES, {"quests.lua":l.digest(previous)}):
+        with patch.dict(l.UPGRADES, {"quests.lua": {l.digest(previous)}}):
             with self.assertRaisesRegex(RuntimeError, "Different scripts"):
                 l.install(self.bin)
             self.assertEqual(previous.read_bytes(), b"known old version")
@@ -225,6 +225,12 @@ class Gameplay(unittest.TestCase):
             require('session').start('test1','host',function() end)
             assert(require('props').slotTag=='h')
         """)
+
+    def test_overlap(self):
+        for case in ("crate", "helm", "quest", "materials"):
+            with self.subTest(case=case):
+                self.lua.globals().regression = case
+                self.lua.execute((ROOT / "tests/gameplay.lua").read_text())
 
     def test_world_handlers(self):
         self.lua.execute((ROOT / "tests/gameplay.lua").read_text())

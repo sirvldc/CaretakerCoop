@@ -17,3 +17,9 @@ __pycache__/
 .env
 *.key
 *.pem
+client.json
+client.dat
+client.tmp
+*.secret
+*.so
+*.dylib

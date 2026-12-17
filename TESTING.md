@@ -20,6 +20,22 @@ python tools/package.py
 
 Place the distribution's `ue.zip` next to `launcher.py` for offline loader tests. Otherwise the launcher downloads the pinned archive from the official GitHub release. Cargo and pip need their dependencies cached for offline operation. The packaging script gathers dependency notices from the local Cargo registry and Python environment, creates portable folder and single-file PyInstaller builds, runs each headless `--self-test`, embeds matching source and verifies the output ZIP. Compare `Get-FileHash .\dist\CaretakerCoop-Windows-x64.exe` with `dist/SHA256SUMS.txt`.
 
+## Local checks on 2026-12-17
+
+The Steam test used two separate profiles with copies of a disposable checkpoint. Both native bridges connected. One game entered the world. The second launch through the game launcher returned 53. Steam logged `WaitingPrevProcess` when asked to launch the second instance. No guest game heartbeat appeared. The test stopped without overriding Steam or modifying the original saves.
+
+A scripted guest sent position, animation and two backpack changes to the running host. Copper went from 9 to 8 and back to 9, with both changes recorded in the game log. The guest bridge received two updated checkpoints of 262,891 and 263,588 bytes. These results cover one real game and one scripted peer. They do not establish that two rendered games agree on movement, animations or world state.
+
+The LAN suite passed planned handoff, forced host loss, standby replacement and retirement. The [Epic preview](EPIC.md) passed the local SDK startup test and a four-bridge simulation including stale-packet rejection after reconnect. The simulation does not contact Epic's relay service.
+
+## Live EOS checks on 2026-12-17
+
+The Windows and Ubuntu SDKs logged in as distinct Connect device users on one machine. Both reported `EOS_NCT_RelayedConnection`. Two native bridges exchanged events in both directions, copied the initial 262,148-byte world and verified a 1,202,148-byte checkpoint. A forced close of the virtual stream exercised reconnect and two-way traffic. A planned retirement generated a promotion with a new key and a verified checkpoint.
+
+In the reverse direction, the packaged Windows worker joined a Linux host over EOS, became its standby, promoted automatically after host departure and accepted the returning player on the rotated invitation. The returning player sent a test event to the promoted host. The game was closed for this test. Four-way successor selection was tested with an in-memory service. These checks cover one PC and two live identities.
+
+An unplanned loss test verified the successor probe, then stopped the Ubuntu transport without a handoff. The packaged guest promoted after the disconnect timeout, and the old host rejoined and sent another event. The separate Steam test repeated unexpected loss with Voyage running. The mod exited the isolated guest, relaunched as seat 1 and applied its empty backpack. After the mod notice and F8 checkpoint request, the old host rejoined as a scripted guest and received the matching 262,167-byte checkpoint. The promoted game logged one remote actor and 40 position and 40 animation messages. Checksums of six original save files and Steam Cloud metadata were unchanged. A populated backpack across migration, two simultaneous rendered games, and different internet connections remain unverified.
+
 ## Evidence and scope on 2026-12-16
 
 | Layer | What was exercised |

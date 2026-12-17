@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import socket
+import epic_pipe, epic_session
 import hashlib, hmac, ipaddress, os, re, secrets, shutil, subprocess, sys, tempfile, time, urllib.request, zipfile
 import tkinter as tk
 from tkinter import ttk, filedialog
@@ -161,6 +162,21 @@ def installed(binary):
     return True
 
 
+def move_loader(src, dst):
+    """Wait briefly for transient Windows locks while moving loader files."""
+    for delay in (0.05, 0.1, 0.2, 0.3, 0.4, None):
+        try:
+            return src.rename(dst)
+        except PermissionError as exc:
+            if (
+                delay is None
+                or getattr(exc, "winerror", None) not in (5, 32, 33)
+                or dst.exists()
+            ):
+                raise
+            time.sleep(delay)
+
+
 def install(binary):
     if not (ROOT / "mod/Scripts/main.lua").is_file():
         raise RuntimeError(
@@ -209,11 +225,11 @@ def install(binary):
         )
         (ue / "Mods/mods.txt").write_text("CaretakerCoop : 1\n")
         shutil.copytree(ROOT / "mod", ue / "Mods/CaretakerCoop")
-        ue.rename(binary / "ue4ss")
+        move_loader(ue, binary / "ue4ss")
         try:
-            (stage / "dwmapi.dll").rename(binary / "dwmapi.dll")
+            move_loader(stage / "dwmapi.dll", binary / "dwmapi.dll")
         except Exception:
-            (binary / "ue4ss").rename(ue)
+            move_loader(binary / "ue4ss", ue)
             raise
 
 
@@ -224,11 +240,11 @@ def remove(binary):
     archive = binary.parent / ("CaretakerCoop-archive-" + secrets.token_hex(5))
     archive.mkdir()
     proxy = binary / "dwmapi.dll"
-    proxy.rename(archive / proxy.name)
+    move_loader(proxy, archive / proxy.name)
     try:
-        ue.rename(archive / ue.name)
+        move_loader(ue, archive / ue.name)
     except Exception:
-        (archive / proxy.name).rename(proxy)
+        move_loader(archive / proxy.name, proxy)
         raise
     return archive
 
@@ -355,6 +371,9 @@ def prepare(binary, slot, world, source=None):
         "restart",
         "standby",
         "retired",
+        "epic.user",
+        "epic.error",
+        "epic.alive",
     ]:
         (channel / n).unlink(missing_ok=True)
     for stored in (folder / "Crew").glob("*.txt"):
@@ -406,7 +425,7 @@ def launch(steam, folder, slot):
     )
 
 
-def transition(channel, slot, world, key):
+def transition(channel, slot, world, key, online=False):
     path = channel / "transition"
     if slot == 1 or not path.is_file():
         return None
@@ -417,9 +436,16 @@ def transition(channel, slot, world, key):
         or not re.fullmatch("[a-f0-9]{16}", generation)
     ):
         raise ValueError("Invalid host migration plan")
-    addr = ipaddress.IPv4Address(ip)
-    if addr.is_unspecified or addr.is_multicast:
-        raise ValueError("Unusable migration address")
+    if online:
+        if not re.fullmatch("eos-[0-9a-f]{32}", ip) or int(ip[4:], 16) == 0:
+            raise ValueError("Invalid Epic successor")
+        addr = ip[4:]
+        if (addr == (channel / "epic.user").read_text()) != (action == "promote"):
+            raise ValueError("Epic successor identity mismatch")
+    else:
+        addr = ipaddress.IPv4Address(ip)
+        if addr.is_unspecified or addr.is_multicast:
+            raise ValueError("Unusable migration address")
     source = channel / "migration.sav"
     check_save(source)
     if not hmac.compare_digest(checksum, digest(source)):
@@ -455,13 +481,15 @@ def start_bridge(slot, address, channel, folder, key, auto=True):
 
 
 class Launcher:
+    online = False
+
     def __init__(self, root):
         self.root = root
         self.proc = None
         self.live = False
         self.world = secrets.token_hex(8)
         self.source = None
-        root.title("CaretakerCoop  /  Experimental LAN")
+        root.title("CaretakerCoop  /  Multiplayer")
         root.resizable(False, False)
         bg = "#0b1c25"
         root.configure(bg=bg, padx=28, pady=24)
@@ -487,13 +515,21 @@ class Launcher:
             ).grid(row=row, column=0, columnspan=3, sticky="ew", pady=4)
 
         label("CARETAKER  /  CO-OP", 0, font=("Segoe UI", 21, "bold"), fg="#ffca78")
-        label("v0.2.0    •    Experimental LAN    •    Steam build " + VERSION, 1)
+        label("v0.3.0    •    LAN and Epic relay    •    Steam build " + VERSION, 1)
         tabs = tk.Frame(root, bg=bg)
         tabs.grid(row=2, column=0, columnspan=3, sticky="ew", pady=14)
         for option in ("Host", "Join", "Take over"):
             ttk.Radiobutton(
                 tabs, text=option, variable=self.mode, value=option, command=self.change
             ).pack(side="left", padx=(0, 30))
+        self.epic_var = tk.BooleanVar(value=(PROFILES / "Epic/client.dat").is_file())
+        self.epic_toggle = ttk.Checkbutton(
+            tabs, text="Epic relay", variable=self.epic_var, command=self.change
+        )
+        self.epic_toggle.pack(side="left")
+        ttk.Button(tabs, text="Setup", command=self.epic_setup).pack(
+            side="left", padx=(8, 0)
+        )
         self.select = ttk.Button(root, text="Select save…", command=self.pick)
         self.select.grid(row=3, column=0, sticky="w")
         self.filename = tk.Label(
@@ -516,7 +552,8 @@ class Launcher:
             state="disabled",
         )
         self.seat.grid(row=5, column=2, sticky="e")
-        label("Private invitation    /    TCP 47836", 6)
+        self.invite_hint = tk.StringVar()
+        label("", 6, textvariable=self.invite_hint)
         self.token = ttk.Entry(root, textvariable=self.code, width=50, show="*")
         self.token.grid(row=7, column=0, columnspan=2, sticky="ew")
         self.copy = ttk.Button(root, text="Copy", command=self.copy_key)
@@ -563,6 +600,92 @@ class Launcher:
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.change()
 
+    def epic_setup(self):
+        if self.proc:
+            return
+        import epic_sdk
+
+        window = tk.Toplevel(self.root)
+        window.title("Epic Online Services • CaretakerCoop")
+        window.transient(self.root)
+        window.grab_set()
+        body = ttk.Frame(window, padding=18)
+        body.pack()
+        ttk.Label(
+            body,
+            text="Enter the CaretakerCoop public game client from the Epic Developer Portal.\nUse a player client with Connect and P2P only. Never enter an account password or server key.",
+            wraplength=460,
+        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=8)
+        entries = {}
+        for i, (name, caption) in enumerate(
+            zip(
+                epic_sdk.FIELDS,
+                (
+                    "Product ID",
+                    "Sandbox ID",
+                    "Deployment ID",
+                    "Client ID",
+                    "Client secret",
+                ),
+            ),
+            1,
+        ):
+            ttk.Label(body, text=caption).grid(
+                row=i, column=0, sticky="w", padx=6, pady=5
+            )
+            field = ttk.Entry(
+                body, width=48, show="*" if name == "client_secret" else ""
+            )
+            field.grid(row=i, column=1)
+            entries[name] = field
+        note = tk.StringVar(
+            value="Save downloads the verified Epic runtime if needed (20 MB). Client settings are encrypted for this Windows user."
+        )
+        ttk.Label(body, textvariable=note, wraplength=455).grid(
+            row=6, column=0, columnspan=2, pady=10
+        )
+
+        def save():
+            from concurrent.futures import ThreadPoolExecutor
+
+            client = {k: f.get().strip() for k, f in entries.items()}
+            directory = PROFILES / "Epic"
+            try:
+                epic_sdk.validate(client)
+            except ValueError as exc:
+                note.set(str(exc))
+                return
+            note.set("Checking and installing Epic runtime files…")
+            submit.configure(state="disabled")
+            pool = ThreadPoolExecutor(max_workers=1)
+            result = pool.submit(epic_sdk.install_runtime, directory)
+            pool.shutdown(wait=False)
+
+            def finish():
+                if not result.done():
+                    window.after(100, finish)
+                    return
+                try:
+                    result.result()
+                    epic_sdk.save_settings(directory, client)
+                except Exception as exc:
+                    note.set(str(exc))
+                    submit.configure(state="normal")
+                    return
+                window.destroy()
+                if not self.online:
+                    self.epic_var.set(True)
+                    self.change()
+                self.status.set("Epic relay configured. Choose Host or Join to play.")
+
+            finish()
+
+        submit = ttk.Button(body, text="Save client settings", command=save)
+        submit.grid(row=7, column=1, sticky="e")
+        ttk.Button(body, text="Cancel", command=window.destroy).grid(
+            row=7, column=0, sticky="w"
+        )
+
     def profiles(self):
         PROFILES.mkdir(parents=True, exist_ok=True)
         os.startfile(PROFILES)
@@ -570,11 +693,22 @@ class Launcher:
     def change(self):
         if self.proc:
             self.mode.set(self.sessionmode)
+            self.epic_var.set(self.online)
             return
+        self.online = self.epic_var.get()
+        self.invite_hint.set(
+            "Epic invitation    /    relay only"
+            if self.online
+            else "Private invitation    /    TCP 47836"
+        )
+        self.prompt.configure(state="normal")
         guest = self.mode.get() == "Join"
         local = lan_addresses()
         self.address.configure(values=[] if guest else local + ["0.0.0.0"])
         self.addr.set("" if guest else local[0] if len(local) == 1 else "0.0.0.0")
+        self.address.configure(state="disabled" if self.online else "normal")
+        if self.online:
+            self.addr.set("Epic handles routing")
         self.copy.configure(text="Paste" if guest else "Copy")
         self.source = None
         self.file.set(
@@ -606,6 +740,16 @@ class Launcher:
                 else "Select a save before copying your invitation. Each guest needs a different seat."
             )
         )
+
+        if self.online:
+            self.status.set(
+                "Epic Connect uses a device identity. No port forwarding needed. "
+                + (
+                    "Paste your Epic invitation."
+                    if guest
+                    else "Start hosting before copying the invitation."
+                )
+            )
 
     def resume(self):
         if self.proc:
@@ -664,8 +808,41 @@ class Launcher:
         self.status.set(
             f"World {self.world} selected. Share the new invitation and host LAN address privately."
         )
+        if self.online:
+            self.status.set(
+                "Start hosting, then copy your private Epic invitation. Epic Connect uses a device identity."
+            )
 
     def copy_key(self):
+        if self.online:
+            try:
+                if self.mode.get() == "Join":
+                    if self.proc:
+                        return
+                    value = self.root.clipboard_get().strip()
+                    epic_pipe.parse(value)
+                    self.code.set(value)
+                    self.status.set("Epic invitation ready. Choose an available seat.")
+                elif (
+                    self.proc
+                    and (self.channel / "epic.user").is_file()
+                    and (self.channel / "ready").is_file()
+                ):
+                    value = epic_pipe.invite(
+                        (self.channel / "epic.user").read_text(), self.world, self.key
+                    )
+                    self.root.clipboard_clear()
+                    self.root.clipboard_append(value)
+                    self.status.set(
+                        "Private Epic invitation copied. Share only with trusted players."
+                    )
+                else:
+                    self.status.set(
+                        "Start hosting and wait for Epic Connect before copying."
+                    )
+            except (ValueError, tk.TclError, OSError):
+                self.status.set("Check the complete Epic invitation.")
+            return
         if self.mode.get() == "Join":
             if self.proc:
                 return
@@ -726,17 +903,29 @@ class Launcher:
             self.player = int(self.slot.get()) if self.mode.get() == "Join" else 1
             if self.player == 1 and not self.source:
                 raise ValueError("Choose a world first.")
-            addr, code = invitation(self.code.get(), self.addr.get())
-            self.addr.set(str(addr))
-            world, key = code.split("-")
-            if addr.is_multicast or (self.player != 1 and addr.is_unspecified):
-                raise ValueError("Enter the host's address.")
+            if self.online:
+                if not (PROFILES / "Epic/client.dat").exists():
+                    self.epic_setup()
+                    return
+                epic_session.verify(PROFILES / "Epic")
+                if self.player == 1:
+                    addr = None
+                    world, key = self.code.get().split("-")
+                else:
+                    addr, world, key = epic_pipe.parse(self.code.get())
+            else:
+                addr, code = invitation(self.code.get(), self.addr.get())
+                self.addr.set(str(addr))
+                world, key = code.split("-")
+                if addr.is_multicast or (self.player != 1 and addr.is_unspecified):
+                    raise ValueError("Enter the host's address.")
+                addr = str(addr)
             self.status.set("Checking loader, backup and isolated profile…")
             self.root.update_idletasks()
             install(self.binary)
             self.world, self.key = world, key
             self.migrate = self.auto.get()
-            self.open_session(str(addr))
+            self.open_session(addr)
             self.root.after(500, self.watch)
         except Exception as e:
             self.status.set(str(e))
@@ -746,9 +935,22 @@ class Launcher:
             self.binary, self.player, self.world, self.source
         )
         self.sessionmode = self.mode.get()
-        self.proc = start_bridge(
-            self.player, addr, self.channel, self.folder, self.key, self.migrate
-        )
+        if self.online:
+            (self.channel / "epic.alive").touch()
+            self.proc = epic_session.launch(
+                self.player,
+                addr,
+                self.channel,
+                self.folder,
+                self.key,
+                __file__,
+                FLAGS,
+                migrate=self.migrate,
+            )
+        else:
+            self.proc = start_bridge(
+                self.player, addr, self.channel, self.folder, self.key, self.migrate
+            )
         self.prompt.configure(state="disabled")
         self.moving = None
         self.probe = None
@@ -761,7 +963,9 @@ class Launcher:
         if not self.migrate or self.player == 1:
             return False
         if not self.moving:
-            plan = transition(self.channel, self.player, self.world, self.key)
+            plan = transition(
+                self.channel, self.player, self.world, self.key, self.online
+            )
             if not plan:
                 return False
             action, addr, key, source, planned = plan
@@ -769,12 +973,27 @@ class Launcher:
                 # A disconnected follower must not exit a running world until the
                 # next host proves it has the new session key.
                 if self.probe is None:
-                    self.probe = subprocess.Popen(
-                        bridge_command(self.player, addr, self.channel, self.folder),
-                        env={**os.environ, "CC_KEY": key, "CC_PROBE": "1"},
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        creationflags=FLAGS,
+                    self.probe = (
+                        epic_session.launch(
+                            self.player,
+                            addr,
+                            self.channel,
+                            self.folder,
+                            key,
+                            __file__,
+                            FLAGS,
+                            probe=True,
+                        )
+                        if self.online
+                        else subprocess.Popen(
+                            bridge_command(
+                                self.player, addr, self.channel, self.folder
+                            ),
+                            env={**os.environ, "CC_KEY": key, "CC_PROBE": "1"},
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            creationflags=FLAGS,
+                        )
                     )
                     self.probed = (addr, key)
                     return False
@@ -819,8 +1038,14 @@ class Launcher:
             self.quick.configure(state="normal", text="Resume latest")
             self.start.configure(text="Install and host")
         self.key = key
-        self.addr.set(addr)
-        self.code.set(self.world + "-" + key)
+        self.addr.set("Epic handles routing" if self.online else addr)
+        if self.online and self.player == 1:
+            addr = None
+        self.code.set(
+            epic_pipe.invite(addr, self.world, key)
+            if self.online and addr
+            else self.world + "-" + key
+        )
         try:
             self.open_session(addr)
         except Exception:
@@ -834,6 +1059,8 @@ class Launcher:
         if not self.proc:
             return
         try:
+            if self.online:
+                (self.channel / "epic.alive").touch()
             if self.recover():
                 self.root.after(1000, self.watch)
                 return
@@ -841,6 +1068,13 @@ class Launcher:
                 self.proc = None
                 self.start.configure(state="normal")
                 self.prompt.configure(state="normal")
+                if self.online and not (self.channel / "retired").exists():
+                    error = self.channel / "epic.error"
+                    self.status.set(
+                        "Epic relay stopped. "
+                        + (error.read_text() if error.exists() else "See bridge.log.")
+                    )
+                    return
                 self.status.set(
                     "Backup host unreachable. Hosting stopped to avoid two active hosts. Exit Voyage before recovering."
                     if (self.channel / "retired").exists()
@@ -858,7 +1092,9 @@ class Launcher:
                 )
             elif not self.launched and time.monotonic() - self.waiting > 12:
                 self.status.set(
-                    "Still waiting. Check the invitation and address, and choose a free seat. Stop the bridge to make changes."
+                    "Waiting for Epic Connect or the host. Check the invitation and seat."
+                    if self.online
+                    else "Still waiting. Check the invitation and address, and choose a free seat. Stop the bridge to make changes."
                 )
             elif self.launched:
                 if running():
@@ -925,7 +1161,16 @@ def self_test():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--self-test"]:
+    if sys.argv[1:2] in (["--epic-worker"], ["--epic-probe"]):
+        epic_session.worker(
+            BRIDGE,
+            PROFILES,
+            detect()[1],
+            FLAGS,
+            sys.argv[2:],
+            probe=sys.argv[1] == "--epic-probe",
+        )
+    elif sys.argv[1:] == ["--self-test"]:
         self_test()
     else:
         root = tk.Tk()

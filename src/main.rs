@@ -136,6 +136,7 @@ struct Peer {
     tx: Tx,
     ip: std::net::IpAddr,
     candidate: Option<u64>,
+    epic: Option<u128>,
 }
 struct Hub {
     me: u8,
@@ -217,6 +218,7 @@ impl Hub {
                         tx,
                         ip,
                         candidate: None,
+                        epic: None,
                     },
                 );
                 if self.me != 1 {
@@ -311,6 +313,9 @@ impl Hub {
                 if self.succession.enabled {
                     let mut eligible = vec![7];
                     eligible.extend_from_slice(&self.epoch.to_be_bytes());
+                    if let Some(id) = self.succession.epic {
+                        eligible.extend_from_slice(&id.to_be_bytes());
+                    }
                     self.queue(self.me, 1, eligible)
                 }
             }
@@ -416,6 +421,14 @@ fn main() -> Result<()> {
     } else {
         vec![]
     };
+    let mut succession = succession::State::new();
+    if let Ok(id) = env::var("CC_EPIC_ID") {
+        let value = u128::from_str_radix(&id, 16)?;
+        if id.len() != 32 || value == 0 {
+            return Err("invalid product user".into());
+        }
+        succession.epic = Some(value);
+    }
     let mut hub = Hub {
         me,
         dir: dir.clone(),
@@ -428,7 +441,7 @@ fn main() -> Result<()> {
         checkpoint: current,
         incoming: vec![],
         loaded: me == 1,
-        succession: succession::State::new(),
+        succession,
     };
     let (tx, rx) = mpsc::sync_channel(1024);
     listen(me, args[1].parse()?, psk, tx)?;

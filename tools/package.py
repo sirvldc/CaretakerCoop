@@ -89,13 +89,16 @@ def main():
     copy(args.bridge, out / "caretaker-coop.exe")
     copy(launcher.package(), out / "ue.zip")
     notices(out / "Notices")
-    for f in ("README.md", "LICENSE", "THIRD_PARTY.md", "TESTING.md"):
+    for f in ("README.md", "LICENSE", "THIRD_PARTY.md", "TESTING.md", "EPIC.md"):
         copy(Path(f), out / f)
     files = [
         Path(n)
         for n in (
             "launcher.py",
             "Cargo.toml",
+            "epic_pipe.py",
+            "epic_sdk.py",
+            "epic_session.py",
             "Cargo.lock",
             "events.txt",
             ".gitignore",
@@ -104,6 +107,7 @@ def main():
             "LICENSE",
             "THIRD_PARTY.md",
             "TESTING.md",
+            "EPIC.md",
         )
     ]
     for name in ("src", "tools", "mod", "tests"):
@@ -146,6 +150,7 @@ def main():
         "source.zip",
         "README.md",
         "TESTING.md",
+        "EPIC.md",
         "LICENSE",
         "THIRD_PARTY.md",
     ):

@@ -60,7 +60,11 @@ pub fn probe(addr: SocketAddr, me: u8, key: &[u8; 32]) -> Result<()> {
     if !(2..=4).contains(&me) {
         return Err("invalid guest seat".into());
     }
-    let wait = Duration::from_secs(1);
+    let wait = Duration::from_secs(if std::env::var_os("CC_EPIC_ID").is_some() {
+        8
+    } else {
+        1
+    });
     let mut socket = TcpStream::connect_timeout(&addr, wait)?;
     socket.set_read_timeout(Some(wait))?;
     socket.set_write_timeout(Some(wait))?;

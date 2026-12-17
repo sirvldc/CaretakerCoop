@@ -16,6 +16,40 @@ def make_save(name, content=b"a"):
 
 
 class Installation(unittest.TestCase):
+    def test_epic_setup_rejects_mismatched_download_or_existing_file(self):
+        import epic_sdk
+        import io
+        folder = self.root / "Epic"
+        with patch("urllib.request.urlopen", return_value=io.BytesIO(b"wrong")):
+            with self.assertRaisesRegex(ValueError, "verification failed"):
+                epic_sdk.install_runtime(folder)
+        self.assertEqual(list(folder.iterdir()), [])
+        license_file = folder / "license.txt"
+        license_file.write_bytes(b"existing")
+        with self.assertRaisesRegex(ValueError, "left untouched"):
+            epic_sdk.install_runtime(folder)
+        self.assertEqual(license_file.read_bytes(), b"existing")
+
+    def test_loader_locks(self):
+        err = PermissionError("locked")
+        err.winerror = 32
+        dest = self.bin / "ue4ss"
+        with patch.object(l.time, "sleep"), patch.object(
+            Path, "rename", side_effect=[err, dest]
+        ) as move:
+            self.assertEqual(l.move_loader(self.root / "stage", dest), dest)
+            self.assertEqual(move.call_count, 2)
+        with patch.object(l.time, "sleep"), patch.object(
+            Path, "rename", side_effect=err
+        ) as move:
+            with self.assertRaises(PermissionError):
+                l.move_loader(self.root / "stage", dest)
+            self.assertEqual(move.call_count, 6)
+            dest.mkdir()
+            with self.assertRaises(PermissionError):
+                l.move_loader(self.root / "stage", dest)
+            self.assertEqual(move.call_count, 7)
+
     def test_invitations(self):
         code = "c" * 16 + "-" + "a" * 64
         self.assertEqual(
@@ -30,6 +64,30 @@ class Installation(unittest.TestCase):
         ]:
             with self.assertRaises(ValueError):
                 l.invitation(bad, "127.0.0.1")
+
+    def test_epic_successor_requires_matching_identity_and_transport(self):
+        source = make_save(self.root / "migration.sav")
+        local_id, other_id = "1" * 32, "2" * 32
+        (self.root / "epic.user").write_text(local_id)
+        info = self.root / "transition"
+        suffix = " 0123456789abcdef " + l.digest(source) + " 0"
+        args = self.root, 2, "c" * 16, "d" * 64
+        for action, target in [("promote", local_id), ("follow", other_id)]:
+            info.write_text(action + " eos-" + target + suffix)
+            plan = l.transition(*args, online=True)
+            self.assertEqual(plan[:2], (action, target))
+            self.assertFalse(plan[-1])
+            with self.assertRaises(ValueError):
+                l.transition(*args)
+        for invalid in [
+            "promote eos-" + other_id,
+            "follow eos-" + local_id,
+            "follow eos-" + "0" * 32,
+            "follow 127.0.0.1",
+        ]:
+            info.write_text(invalid + suffix)
+            with self.assertRaises(ValueError):
+                l.transition(*args, online=True)
 
     def test_migration_rejects_modified_save(self):
         path = make_save(self.root / "migration.sav")

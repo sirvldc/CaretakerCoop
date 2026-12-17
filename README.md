@@ -1,12 +1,18 @@
-# CaretakerCoop 0.2.0
+# CaretakerCoop 0.3.0
 
-[**Download the Windows launcher**](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.2.0/CaretakerCoop-Windows-x64.exe) · [Release files and checksums](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.2.0) · [Report a bug](https://github.com/sirvldc/CaretakerCoop/issues)
+[**Download the Windows launcher**](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.3.0/CaretakerCoop-Windows-x64.exe) · [Release files and checksums](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.3.0) · [Report a bug](https://github.com/sirvldc/CaretakerCoop/issues)
 
 Play with up to three friends on a trusted LAN. The launcher includes the Rust networking bridge, Lua mod and UE4SS. No Python, Rust or separate mod loader installation is required. This is an unsigned experimental build. Keep your security protections enabled and use a disposable world.
 
-**Experimental four-seat LAN build for The Last Caretaker on Windows x64.** This unofficial mod targets Steam app 1783560, build 27024100, game 0.11.0.655540, Unreal Engine 5.8.2. The launcher checks the Steam build before installation. Read [the test record](TESTING.md) before trusting a world to this build. A full multi-PC playthrough is still outstanding.
+**Experimental four-seat build for The Last Caretaker on Windows x64.** This unofficial mod targets Steam app 1783560, build 27024100, game 0.11.0.655540, Unreal Engine 5.8.2. The launcher checks the Steam build before installation. Read [the test record](TESTING.md) before trusting a world to this build. A full multi-PC playthrough is still outstanding.
 
-## Start a session
+## Play over the internet
+
+The optional [Epic relay](EPIC.md) transport requires one-time setup on each PC. Use **Setup** with the five values from the same EOS game client and deployment. The launcher downloads and verifies Epic's Windows runtime and encrypts settings locally. The public download excludes client credentials. An invitation alone cannot configure a new PC.
+
+Select **Epic relay** on all PCs. Start hosting before copying the private invitation. Guests select **Join**, paste the invitation and select separate seats. Keep the launcher open for automatic checkpoint migration. Relay sessions require no host IP or port forwarding. The original host must use the new host's invitation to rejoin after migration.
+
+## Start a LAN session
 
 1. Each player needs their own PC, Steam installation and copy of the game. Close Voyage. Everyone should download and run **CaretakerCoop-Windows-x64.exe** from the same release. If using the portable ZIP instead, extract the entire folder and run **CaretakerCoop.exe**. The separate hyphenated executable inside the ZIP is the networking process.
 2. On the host, select **Host → Select save…** and choose a disposable world `.sav` from the numeric Steam ID folder under `%LOCALAPPDATA%\Voyage\Saved\SaveGames`. Avoid Account files. The launcher copies the selected world into its own profile. The save limit is 32 MiB.

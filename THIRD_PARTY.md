@@ -10,6 +10,8 @@ The [NotTheLastCaretaker](https://github.com/MrSkelee/NotTheLastCaretaker/tree/e
 
 ## Runtime components
 
+- Optional [Epic Online Services SDK 1.20.1.3](https://github.com/EOS-Contrib/eos_plugin_for_unity/tree/5079d0ff3c5dafc463f53272f93504e054089702/Assets/Plugins/Windows/x64) by Epic Games. Setup retrieves the Windows runtime, its license and third-party notices separately into the user's Epic configuration directory. The SDK and client settings are excluded from the release. See [Epic's agreements](https://dev.epicgames.com/services/terms/agreements).
+
 - [UE4SS v4.0.0](https://github.com/UE4SS-RE/RE-UE4SS/releases/tag/v4.0.0), MIT, copyright (c) 2022 Narknon. The unmodified [development ZIP](https://github.com/UE4SS-RE/RE-UE4SS/releases/download/v4.0.0/zDEV-UE4SS_v4.0.0.zip) is bundled as `ue.zip`. Its license is at `ue4ss/LICENSE` inside the archive. Expected SHA-256 is `02401c207b8fecfa0f38e8bf4df1d83ee87d7e190af2f02ca5d4bc7cd7c2ef8c`. The installer configures the extracted settings and enabled mods.
 - Rust crate versions and checksums are pinned in `Cargo.lock`. Their licenses, Python runtime notices, Tk terms and PyInstaller license with bootloader exception accompany the binary in `Notices`. Lupa is used only for development tests.
 - The Last Caretaker, Steam and Unreal Engine belong to their respective owners. This unofficial project is independent of them. The package excludes game binaries, game assets, saves and generated SDK data.

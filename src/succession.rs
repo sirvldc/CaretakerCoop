@@ -13,6 +13,7 @@ struct Plan {
     guest: u64,
     generation: u64,
     addr: Ipv4Addr,
+    epic: Option<u128>,
 }
 impl Plan {
     fn packet(self, op: u8) -> Vec<u8> {
@@ -20,17 +21,30 @@ impl Plan {
         b.extend(self.guest.to_be_bytes());
         b.extend(self.generation.to_be_bytes());
         b.extend(self.addr.octets());
+        if let Some(id) = self.epic {
+            b.extend(id.to_be_bytes());
+        }
         b
     }
     fn parse(b: &[u8]) -> Option<Self> {
-        if b.len() != 22 || !(2..=4).contains(&b[1]) {
+        if !matches!(b.len(), 22 | 38) || !(2..=4).contains(&b[1]) {
             return None;
         }
         let addr = Ipv4Addr::new(b[18], b[19], b[20], b[21]);
         if addr.is_unspecified() || addr.is_multicast() || addr.is_broadcast() {
             return None;
         }
+        let epic = if b.len() == 38 {
+            let id = u128::from_be_bytes(b[22..].try_into().ok()?);
+            if id == 0 || !addr.is_loopback() {
+                return None;
+            }
+            Some(id)
+        } else {
+            None
+        };
         Some(Self {
+            epic,
             seat: b[1],
             guest: u64::from_be_bytes(b[2..10].try_into().ok()?),
             generation: u64::from_be_bytes(b[10..18].try_into().ok()?),
@@ -49,6 +63,7 @@ impl Plan {
 }
 pub(super) struct State {
     pub enabled: bool,
+    pub epic: Option<u128>,
     plan: Option<Plan>,
     last: Option<Instant>,
     missing: Option<Instant>,
@@ -57,6 +72,7 @@ impl State {
     pub fn new() -> Self {
         Self {
             enabled: env::var("CC_MIGRATION").as_deref() == Ok("1"),
+            epic: None,
             plan: None,
             last: None,
             missing: None,
@@ -79,7 +95,8 @@ impl Hub {
             let data = snapshot(&self.dir.join("migration.sav"))?;
             let text = format!(
                 "{role} {} {:016x} {:x} {}",
-                plan.addr,
+                plan.epic
+                    .map_or_else(|| plan.addr.to_string(), |id| format!("eos-{id:032x}")),
                 plan.generation,
                 Sha256::digest(data),
                 u8::from(planned)
@@ -90,9 +107,24 @@ impl Hub {
     }
     pub(super) fn control(&mut self, id: u8, b: &[u8]) -> Result<()> {
         match b[0] {
-            7 if self.me == 1 && b.len() == 9 => {
+            7 if self.me == 1
+                && b.len()
+                    == if self.succession.epic.is_some() {
+                        25
+                    } else {
+                        9
+                    } =>
+            {
                 let serial = u64::from_be_bytes(b[1..9].try_into()?);
-                self.peers.get_mut(&id).unwrap().candidate = Some(serial);
+                let peer = self.peers.get_mut(&id).unwrap();
+                if b.len() == 25 {
+                    let user = u128::from_be_bytes(b[9..].try_into()?);
+                    if user == 0 || Some(user) == self.succession.epic {
+                        return Ok(());
+                    }
+                    peer.epic = Some(user);
+                }
+                peer.candidate = Some(serial);
             }
             8 if self.me == 1 => {
                 let peer = self.peers.get_mut(&id).unwrap();
@@ -108,7 +140,11 @@ impl Hub {
                 peer.candidate = None;
             }
             9 | 10 if id == 1 && self.loaded => {
-                let plan = Plan::parse(b);
+                let plan = Plan::parse(b).filter(|p| {
+                    p.epic.is_some() == self.succession.epic.is_some()
+                        && (p.epic.is_none()
+                            || (p.seat == self.me) == (p.epic == self.succession.epic))
+                });
                 self.succession.plan = plan;
                 if let Some(p) = plan {
                     if b[0] == 10 {
@@ -133,6 +169,7 @@ impl Hub {
                         continue;
                     };
                     self.succession.plan = Some(Plan {
+                        epic: peer.epic,
                         seat,
                         guest,
                         generation: resume::epoch(),
@@ -204,12 +241,20 @@ mod tests {
             guest: 66,
             generation: 87,
             addr: Ipv4Addr::LOCALHOST,
+            epic: None,
         };
         assert_eq!(Plan::parse(&p.packet(9)), Some(p));
         assert_eq!(Plan::parse(&p.packet(10)[..21]), None);
         assert_eq!(p.role(3, 65), None);
         assert_eq!(p.role(3, 66), Some("promote"));
         assert_eq!(p.role(2, 66), Some("follow"));
+        let relay = Plan {
+            epic: Some(23),
+            ..p
+        };
+        assert_eq!(Plan::parse(&relay.packet(10)), Some(relay));
+        assert_eq!(Plan::parse(&relay.packet(9)[..37]), None);
+        assert_eq!(Plan::parse(&Plan { epic: Some(0), ..p }.packet(10)), None);
     }
     #[test]
     fn short_outage_resets_grace() {

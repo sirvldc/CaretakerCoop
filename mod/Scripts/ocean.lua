@@ -205,7 +205,8 @@ local function guestScan(baseline)
     pcall(guestSacks, baseline, items)
     for _, x in ipairs(items) do
         if not known[x.id] then
-            if baseline or x.saved or isLinked(x.id) or props.sentDrops[x.id] or nearOwnPawn(x.actor) then
+            if baseline or x.saved or isLinked(x.id) or props.sentDrops[x.id] or nearOwnPawn(x.actor)
+                or props.keepCargo(x.actor,x.item) then
                 known[x.id] = true
             else
                 suspects[x.id] = suspects[x.id] or now()

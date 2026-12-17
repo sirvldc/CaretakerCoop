@@ -454,6 +454,7 @@ function M.tick()
             local l = owner:K2_GetActorLocation()
             local dx, dy, dz = l.X - me.X, l.Y - me.Y, l.Z - me.Z
             if dx * dx + dy * dy + dz * dz < RANGE * RANGE then
+                if isHost and isContainer(owner) then pcall(props.offerCargo,owner,cand.id) end
                 local ok, err = pcall(watch, cand.id, inv, owner)
                 if not ok then log("lådor-fel %s: %s", cand.id, tostring(err)) end
             end

@@ -179,6 +179,15 @@ def move_loader(src, dst):
 
 
 UPGRADES = {
+    "swarms.lua": {
+        "f82ef1bfea97cb78a8957c36efb4d052cb244d51fe569d06e6455436d6a3716d",
+    },
+    "ocean.lua": {
+        "c8e1ed86eb4908b3bb2cebd0799abddf34e97ee69735ca6e625f126d4c527b38",
+    },
+    "npc.lua": {
+        "5c86623ba24c4e099aef052b779b20fb53e387886ae6d6fdb87f84298af3c1dc",
+    },
     "interact.lua": {
         "6b8d317fc8107cbb4930ed66b4e856a770c9c2696b03c181520f2a74a8b20b17",
     },
@@ -198,11 +207,13 @@ UPGRADES = {
         "b179d4dc8e7afab3784eb756febb3b8e48ad5b2ab936e53e40d837ba7623d647",
     },
     "props.lua": {
+        "3bd9427c324a706676ec209fdc98622bf75e62da761803e234a652a5fe51c119",
         "13e96ecdcffd28e6cee556b2f3dd97376fea01d3eb7f6cff63fc23533cca6663",
         "6bfc2d2228bf16f8bacf5cef4c63a795a6a45d754e23640d1d8301d1765668e3",
         "68c86c0163f6a59e3afcd8ea0c245ac1ea4e96c834b3c77bd9148ab5a6e88c35",
     },
     "power.lua": {
+        "d5f6ce25d837ed97dd7451b9d46d3b42ab975dfc04cbb384c58123c6d9a9fc1c",
         "1c7636006ff8bd5c19b69959827b81ee628638eeddb2fc2d3c93f995114cf3d4",
         "aa29706fab539a6b086e5c3cab99132e290a79e8a863c746c9f103e1768106b6",
         "f3433b852946c8e7695717b56cdc11c288e66fbf13bb5dbbbb653122a78edc97",
@@ -217,6 +228,7 @@ UPGRADES = {
         "dd86ab69e7af2d64539e856cf33561c1d3063281a09fc324d6cd16e14400217e",
     },
     "boxes.lua": {
+        "a9c7f2eff74a39f51ca981cbf93ee270053aa0e4633380c6e61239ec41d2abee",
         "6e71dd66e17d5a55f83f41e8e1395819b3901ee1f316d5f492cabc461af1a01e",
         "ac4e7ebff3dc1d1ca185adcf7424123ea9d49ca7342927dd42441017f308fee0",
         "a619b8dcee303059d808816d71099d3e00a40941d39c182b07b0a9382bd5391c",
@@ -230,6 +242,7 @@ UPGRADES = {
         "9c06528d55180158794d7c939e30109da271c3099367ef6f275f2a254a6b7adc",
     },
     "crew.lua": {
+        "a9362b12fb3079587ac87ae52c1fa669b897921e46bac559827bf6463cd2d4a6",
         "62fb17afadd5d3f7869412e9d2633fd3e51656d1a25a1cdb6b9539d2a25f9217",
         "a4e39c59971e916e27703cb2657fdc8dd487b906f2e99c1bf50f0009ed87d38d",
         "d0f6d87d8e1d6726e6d8d04c08e13543ce0cb205ee2f951e796d873b4a8e13f8",
@@ -243,6 +256,7 @@ UPGRADES = {
         "1a8987567f272d4d4171ffcc01bd3bd9b7681ece225ed2fbb5b7fa4c6af7e109",
     },
     "session.lua": {
+        "58d8a45530fcc00c14f3ac5401e9479fbc7fcfc4c1a3f94eff4badf30123df73",
         "222858be98ad3c29de5b5d90221434c7280acee6daa333c9c38ee9c6b99edc39",
         "9f837770f1cd4a6fdc3aed4ae86c372c044ae2cce61fe1723602cb08800c461c",
         "18da5181cf12cde22be039d8c11966bb017106d60440afdae5adb14e8fa43454",

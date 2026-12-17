@@ -26,7 +26,7 @@ fn write(stream: &mut TcpStream, data: &[u8]) -> Result<()> {
     stream.write_all(data)?;
     Ok(())
 }
-const PROTOCOL: &[u8] = b"CaretakerCoop/3/27464364";
+const PROTOCOL: &[u8] = b"CaretakerCoop/4/27464364";
 fn handshake(socket: &mut TcpStream, me: u8, key: &[u8; 32]) -> Result<(u8, TransportState)> {
     let builder = snow::Builder::new("Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s".parse()?)
         .prologue(PROTOCOL)

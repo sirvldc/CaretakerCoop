@@ -8,7 +8,7 @@ local now=os.clock
 local function pc() return U.GetPlayerController() end
 function RotP(r) return r and (r.pitch or r.Pitch) end
 function Rot(p,y,r) return {pitch=p,Pitch=p,Yaw=y,Roll=r} end
-local function summon(path)
+local function summon(path,spawn,rot)
     if not path:match("^/Game/[%w_/]+%.[%w_]+_C$") then return end
     local cls=StaticFindObject(path)
     if not (cls and cls:IsValid()) then
@@ -20,6 +20,11 @@ local function summon(path)
         return
     end
     local pawn=pc().Pawn
+    if spawn then
+        local base=StaticFindObject("/Script/Voyage.VoyageNPCBaseCharacter")
+        if not base or not base:IsValid() or not cls:IsChildOf(base) then return end
+        return pawn:GetWorld():SpawnActor(cls,spawn,rot)
+    end
     local l=pawn:K2_GetActorLocation()
     return pawn:GetWorld():SpawnActor(cls,{X=l.X,Y=l.Y,Z=l.Z+450},Rot(0,0,0))
 end
@@ -49,6 +54,7 @@ local function dispatch(id,m)
     if m[1]=="joined" then
         log("joined slot %d",id)
         world.props.catchup(id)
+        world.swarms.catchup(id)
         -- Existing peers still use their aliases when another player joins.
         return
     end

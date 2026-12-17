@@ -24,6 +24,15 @@ Place the distribution's `ue.zip` next to `launcher.py` for offline loader tests
 
 The ordinary build is for developers. See [EPIC.md](EPIC.md) for the distribution build and opt-in online commands.
 
+## Enemy deaths and deck passengers in 0.4.7 on 2026-12-17
+
+Steam build 27464364. Both opt-in tests below require a local test1 co-op checkpoint, current scripts and a closed game. Each starts one real Steam game on a copy with two loopback bridges. The other player is scripted. Use the same test checkpoint layout to reproduce the coordinates and target species. Close the test game after the checks to run the final assertions.
+
+- Run `python tests/swarm_world.py --steam` in a world with nearby Growth enemies. Wait for the host log to report three swk messages. With the original removal path the slot remained active after three attempts. In the retest the game reported a death for slot 0, lifetime 1. The host announced removal and then lifetime 26 in that slot. Three requests (duplicate and late replay included) caused one accepted kill. A nest can legitimately refill immediately.
+- Run `python tests/guest_world.py --steam` and stand on deck. After 40 seconds open Escape for at least 10 seconds, resume and close the test game. The scripted host moves the boat 1.5 m and back. The Steam guest logged 308.2 cm of cumulative correction and a maximum residual of 0.0 cm at log precision after applying corrections. This measures the pawn relative to the deck, not camera smoothness or continuous sailing in rough water. The same run exercised shark creation and removal, a missing basketball and throw, an incoming cable visual and creation of a single missing attached crate.
+- The Lua regression suite covers hand, body, deck and replug transitions for a battery lead. It also exercises host and guest swarm code with separate fake handlers, including late join, ambient death, ID reuse, duplicate requests, failed scans and refused removal. Rust tests check message routing.
+- Still needs a real pair of players for guest weapon attribution across enemy types, cable physics and power flow, full cargo and inventory comparisons and long-distance sailing with the menu open. The Steam runs were separate. Migration tests with simulated game processes do not demonstrate seamless in-game takeover.
+
 ## Steam build 27464364 and connection routes in 0.4.6
 
 UE4SS detected Unreal 5.8. The launcher, public discovery bucket and Rust protocol target the new Steam build together. Restart the launcher on every PC. No claim is made for mixing builds.

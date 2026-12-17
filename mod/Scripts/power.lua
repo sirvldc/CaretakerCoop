@@ -259,7 +259,7 @@ end
 -- class if it has none with that key, maps the ids (props.alias), moves the
 -- end spheres to the sockets and calls TryEstablishConnection.
 
-local CABLE_POLL_SECONDS = 1
+local CABLE_POLL_SECONDS = .25
 local copies = {}           -- local save ids of cables summoned as copies
 local shapeLast = {}        -- key -> the other game's last cable shape, given again to a remade copy
 local lastPoll = 0
@@ -640,7 +640,7 @@ end
 -- dominated). The states of a poll are swapped in when its last slice is done.
 -- The slice counts are odd: object addresses are multiples of 16 or more, and
 -- with 10 slices every cable fell in the five even ones.
-local CABLE_SLICES = 7
+local CABLE_SLICES = 4
 local pass
 
 local function inSlice(obj, slice, n) return (obj:GetAddress() // 16) % n == slice end
@@ -676,6 +676,12 @@ local function pollCables()
         do
             local okK, key = pcall(keyOf, c)
             local okA, a, b = pcall(plugsOf, c)
+            local changed=false
+            if okK and okA and not c.bMooringCable then
+                local okV,update=pcall(M.trackLine,c,key,a,b)
+                if okV then changed=update
+                elseif not M.traceError then log("cable sample: %s",tostring(update)) M.traceError=true end
+            end
             if okA and a ~= "-" and b ~= "-" then
                 local okM, isMoor = pcall(function() return c.bMooringCable end)
                 local okS, off = false, false
@@ -723,7 +729,7 @@ local function pollCables()
                     -- host's charging cable laid in the first minute was taken
                     -- for a loaded one and never reached the guest (2026-11-15).
                     local okB, body = pcall(function() return keyOf(localPC().Pawn) .. "#" end)
-                    local inBody = okB and (a:sub(1, #body) == body or b:sub(1, #body) == body)
+                    local inBody = a:match("^@") or b:match("^@") or (okB and (a:sub(1, #body) == body or b:sub(1, #body) == body))
                     -- Plugged at both ends near us at first sight: laid by us
                     -- between two polls (the second mooring line, 2026-11-16).
                     -- A saved one has the same id in the other game, which then
@@ -779,7 +785,7 @@ local function pollCables()
                         plugsChanged = false
                     end
                 end
-                if not first and prev ~= st and (applyingCable[key] or 0) <= now() and (plugsChanged or not isCopy) then
+                if changed or (not first and prev ~= st and (applyingCable[key] or 0) <= now() and (plugsChanged or not isCopy)) then
                     if plugsChanged then
                         log("kabel %s (%s): %s -> %s", key, className(c), tostring(prev), st)
                         if not isCopy then claimBoatForMooring(c, key) end
@@ -1296,7 +1302,7 @@ local function applyCable(cable, key, sockA, sockB, class, maxLen, len)
         -- Same plugs, the loose end let go or picked up: it stopped or starts
         -- following the puppet's hand.
         local loose = looseInfo[key]
-        if loose and (copies[tostring(localId)] or loose.body) and (sockA == "-") ~= (sockB == "-") then
+        if loose and (copies[tostring(localId)] or loose.body or loose.sender) and (sockA == "-") ~= (sockB == "-") then
             local side = sockA == "-" and "SphereA" or "SphereB"
             if loose.held then
                 follow[key] = { path = pathOf(cable), side = side, back = loose.back, sender = loose.sender }
@@ -1374,7 +1380,7 @@ local function applyCable(cable, key, sockA, sockB, class, maxLen, len)
     if hand then hand.Z = hand.Z + (loose and loose.back and 30 or 100) end
     if not held then hand = loose.pos end
     follow[key] = nil
-    if held and (copies[tostring(localId)] or (loose and loose.body)) and (sockA == "-") ~= (sockB == "-") then
+    if held and (copies[tostring(localId)] or (loose and loose.sender)) and (sockA == "-") ~= (sockB == "-") then
         follow[key] = { path = pathOf(cable), side = sockA == "-" and "SphereA" or "SphereB", back = loose and loose.back, sender = loose and loose.sender or net.sender }
     end
     for _, side in ipairs({ { sockA, hereA, cable.SphereA }, { sockB, hereB, cable.SphereB } }) do
@@ -1682,7 +1688,7 @@ local function handleCable(msg)
     local sockA, sockB, body = M.cableEnds(msg)
     local maxLen, len = tonumber(msg[7]), tonumber(msg[8])
     if tonumber(msg[13]) then consumedOf[key] = tonumber(msg[13]) end
-    looseInfo[key],follow[key]=nil,nil
+    looseInfo[key]=nil
     if body then
         looseInfo[key]={sender=msg.origin,held=true,back=true,body=true}
     elseif msg[9] then
@@ -2418,12 +2424,151 @@ function FZ.followEnds()
         else f.failures=0 end
     end
 end
+-- Some built-in battery leads have no save ID. Observe the actual grab
+-- and body sockets even when the ordinary cable snapshot cannot name them.
+-- Send an independent, visual-only segment for a missing peer cable.
+M.lines,M.outLines={},{}
+function M.trackLine(c,key,a,b)
+    local function onBody(sk) return sk:match("^@jag#") or sk:match("^@rygg#") end
+    local prev=M.outLines[key]
+    if prev then prev.seen=now() end
+    local bodyA,bodyB=onBody(a),onBody(b)
+    if a~="-" and b~="-" and not bodyA and not bodyB and not prev then return false end
+    local grabbingNow=grabbing(c)
+    if not (bodyA or bodyB or grabbingNow or prev) then return false end
+    if not prev and (applyingCable[key] or 0)>now() and not grabbingNow then return false end
+    local left,right=c.SphereA:K2_GetComponentLocation(),c.SphereB:K2_GetComponentLocation()
+    local state="ground"
+    if bodyA or bodyB then state=bodyA and "backA" or "backB"
+    elseif grabbingNow then
+        local first=a=="-"
+        if a==b then
+            local p=localPC().Pawn:K2_GetActorLocation()
+            local function dist(v)return (v.X-p.X)^2+(v.Y-p.Y)^2+(v.Z-p.Z)^2 end
+            first=dist(left)<dist(right)
+        end
+        state=first and "handA" or "handB"
+    elseif a~="-" and b~="-" then state="end" end
+    local changed=not prev or prev.state~=state or prev.a~=a or prev.b~=b
+    if state=="end" then
+        net.send("cline",key,"end")
+        M.outLines[key]=nil
+        return true
+    end
+    local boat=require("boat")
+    local deck=boat.under(localPC().Pawn)
+    local deckKey=""
+    if deck and deck:IsValid() then
+        deckKey=boat.keyOf(deck)
+        local kml=StaticFindObject("/Script/Engine.Default__KismetMathLibrary")
+        left=kml:InverseTransformLocation(deck:GetTransform(),left)
+        right=kml:InverseTransformLocation(deck:GetTransform(),right)
+    end
+    if prev and prev.state=="ground" and state=="ground" and (applyingCable[key] or 0)>now() then
+        M.outLines[key]=nil
+        return false
+    end
+    if changed or state~="ground" or now()-prev.sent>1 then
+        net.send("cline",key,state,deckKey,math.floor(left.X),math.floor(left.Y),math.floor(left.Z),
+            math.floor(right.X),math.floor(right.Y),math.floor(right.Z))
+        M.outLines[key]={state=state,sent=now(),seen=now(),a=a,b=b}
+        if changed then log("cable interaction %s %s",key,state) end
+    end
+    return changed
+end
+function M.clearLine(id)
+    local row=M.lines[id]
+    if row and row.comp then pcall(function() row.comp:K2_DestroyComponent(row.comp) end) end
+    M.lines[id]=nil
+end
+function M.lineMessage(m)
+    local key,state=m[3],m[4]
+    if not key or #key>512 or not net.sender then return end
+    local id=net.sender.."|"..key
+    if state=="end" then M.clearLine(id) return end
+    if state~="ground" and M.outLines[key] and M.outLines[key].state=="ground" then M.outLines[key]=nil end
+    if not ({backA=true,backB=true,handA=true,handB=true,ground=true})[state] then return end
+    for i=6,11 do
+        local v=tonumber(m[i])
+        if not v or v~=v or math.abs(v)>1e8 then return end
+    end
+    if not M.lines[id] then
+        local count=0
+        for _,v in pairs(M.lines) do if v.sender==net.sender then count=count+1 end end
+        if count>=12 then return end
+    end
+    local row=M.lines[id] or {sender=net.sender,key=key}
+    row.t,row.state,row.deck=now(),state,m[5]
+    row.left={X=tonumber(m[6]),Y=tonumber(m[7]),Z=tonumber(m[8])}
+    row.right={X=tonumber(m[9]),Y=tonumber(m[10]),Z=tonumber(m[11])}
+    M.lines[id]=row
+end
+function M.drawLine(row)
+    local peer=require("crew").peers[row.sender]
+    local puppet=peer and peer.actor
+    if not puppet or not puppet:IsValid() then return end
+    local a,b=row.left,row.right
+    if row.deck~="" then
+        local boat=require("boat").find(row.deck)
+        if not boat or not boat:IsValid() then return end
+        local kml=StaticFindObject("/Script/Engine.Default__KismetMathLibrary")
+        a=kml:TransformLocation(boat:GetTransform(),a)
+        b=kml:TransformLocation(boat:GetTransform(),b)
+    end
+    if row.state~="ground" then
+        local p=puppet:K2_GetActorLocation()
+        if row.state:match("^hand") then
+            local mesh=anim.mesh(puppet)
+            if mesh and mesh:IsValid() and mesh:DoesSocketExist(FName("hand_r")) then p=mesh:GetSocketLocation(FName("hand_r")) end
+        else p.Z=p.Z+30 end
+        if row.state:sub(-1)=="A" then a=p else b=p end
+    end
+    local d=math.sqrt((a.X-b.X)^2+(a.Y-b.Y)^2+(a.Z-b.Z)^2)
+    if d>10000 then return end
+    -- Physical connections take precedence. Preview components have no
+    -- inventory, world persistence or authority to plug anything in.
+    if not row.checked or now()-row.checked>.6 then
+        row.checked=now()
+        local real=resolve(row.key)
+        row.real=real and real:IsValid() and real:IsA(StaticFindObject("/Script/Voyage.ModulesConnectCable"))
+    end
+    local c=row.comp
+    if row.real then
+        if c and c:IsValid() then c:K2_DestroyComponent(c) row.comp=nil end
+        return
+    end
+    if not (c and c:IsValid()) then
+        local cls=StaticFindObject("/Script/CableComponent.CableComponent")
+        if not cls or not cls:IsValid() then return end
+        c=puppet:AddComponentByClass(cls,true,{Translation=a,Rotation={X=0,Y=0,Z=0,W=1},Scale3D={X=1,Y=1,Z=1}},false)
+        if not (c and c:IsValid()) then return end
+        row.comp=c
+        c:SetCollisionEnabled(0)
+        c.bEnableCollision=false
+        c.CableWidth=3.5
+        c.bAttachStart,c.bAttachEnd=true,true
+        log("visual cable for seat %d",row.sender)
+    end
+    c:K2_SetWorldLocation(a,false,{},true)
+    c.EndLocation={X=b.X-a.X,Y=b.Y-a.Y,Z=b.Z-a.Z}
+    c.CableLength=math.max(15,d*1.04)
+end
 function M.frame()
+    for id,row in pairs(M.lines) do
+        if now()-row.t>3 then M.clearLine(id)
+        else
+            local ok,err=pcall(M.drawLine,row)
+            if not ok and not row.error then row.error=true log("cable view: %s",tostring(err)) end
+        end
+    end
     FZ.followAt = now()
     FZ.followEnds()
 end
 
 function M.tick()
+    for id,row in pairs(M.outLines) do
+        if now()-row.seen>3 then net.send("cline",id,"end") M.outLines[id]=nil end
+    end
     worldSince = worldSince or now()
     if now() - worldSince < 0 then return end
     tryHookSwitch()
@@ -2519,6 +2664,7 @@ function M.cablesNear(loc, radius)
 end
 
 function M.handle(msg)
+    if msg[1]=="cline" then M.lineMessage(msg) return true end
     if msg[1] == "switch" then handleSwitch(msg) return true end
     if msg[1] == "cflow" then pcall(FLOW.receive, msg) return true end
     if msg[1] == "mstates" then
@@ -2566,6 +2712,8 @@ end
 -- A new world in the same game run: the first cable scan must be a fresh
 -- baseline, or every cable of the new world looked changed and was sent.
 function M.reset()
+    for id in pairs(M.lines) do M.clearLine(id) end
+    M.outLines={}
     quietSwitch, switchQueue, copies, applyingCable, pendingCables = {}, {}, {}, {}, {}
     cableStates, lastPoll, baselineAt, settling = nil, 0, nil, {}
     mooringCopies, mooringPlugged, emptiedAt, returned, lastMooringCheck = {}, {}, {}, {}, 0

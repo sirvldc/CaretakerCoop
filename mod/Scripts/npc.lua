@@ -33,7 +33,7 @@ local remote = {}            -- host key -> { buf, class, t }
 local hostList, hostListAt = nil, nil
 local copies = {}            -- host key -> local actor path (summoned)
 local tamed, hidden = {}, {} -- local address -> true
-local pending                -- { key, className, before, t }
+local retryAt={}
 local clockOffset = {}
 local owner = {}             -- key -> "host" | "guest"; host when missing
 local lastSwitch = {}        -- key -> time of the last hand-over
@@ -72,6 +72,15 @@ local function scan()
             if not a:IsValid() or a:GetFullName():find("Default__", 1, true) then return end
             local addr = a:GetAddress()
             local active = tamed[addr] or (a:IsActorTickEnabled() and a.Controller and a.Controller:IsValid())
+            if active and hidden[addr] and tamed[addr] and hostList then
+                local key=keyOf(a)
+                if hostList[key] and not copies[key] then
+                    a:SetActorHiddenInGame(false)
+                    a:SetActorEnableCollision(true)
+                    a:SetActorTickEnabled(true)
+                    hidden[addr]=nil
+                end
+            end
             if active and not hidden[addr] then fresh[keyOf(a)] = a end
         end)
     end
@@ -425,20 +434,45 @@ localFor = function(key)
     if a and a:IsValid() then return a end
 end
 
-local function adoptSummon()
-    local p = pending
-    if not p or now() - p.t < 0.5 then return end
-    local ok, found = pcall(FindObjects, 0, p.className, "", 0, 0x10, false)
-    for _, a in ipairs((ok and found) or {}) do
-        if a:IsValid() and not p.before[a:GetAddress()] then
-            pending = nil
-            copies[p.key] = pathOf(a)
-            tame(a, p.key)
-            log("npc: kopia av %s skapad: %s", p.key, pathOf(a))
-            return
+-- SpawnActor returns the exact actor. Adopting by class after a delay
+-- could select a different local shark and strand a copy over the pawn.
+function M.spawnCopy(key,r)
+    local s=r.buf[#r.buf]
+    if not s or now()-r.t>3 or now()<(retryAt[key] or 0) then return end
+    retryAt[key]=now()+3
+    local dest={X=s.x,Y=s.y,Z=s.z}
+    local rot=Rot(s.pitch,s.yaw,s.roll)
+    local a=console(r.class,dest,rot)
+    if not (a and a:IsValid()) then return end
+    copies[key]=pathOf(a)
+    tame(a,key)
+    a:K2_SetActorLocationAndRotation(dest,rot,false,{},true)
+    log("npc: mirrored %s at host coordinates",key)
+    return a
+end
+
+function M.retire(key)
+    local path=copies[key]
+    copies[key],remote[key],clockOffset[key],deadKeys[key],retryAt[key]=nil,nil,nil,nil,nil
+    if not path then
+        -- A native actor can also have been following the host. Retire
+        -- its presentation without destroying the game's saved object.
+        local a=npcs[key]
+        if a and a:IsValid() and tamed[a:GetAddress()] then
+            hide(a,key)
+            npcs[key]=nil
         end
+        return
     end
-    if now() - p.t > 5 then log("npc: summon %s gav ingen aktör", p.className) pending = nil end
+    local a=StaticFindObject(path)
+    if a and a:IsValid() then
+        local addr=a:GetAddress()
+        tamed[addr]=nil
+        a:SetActorHiddenInGame(true)
+        a:SetActorEnableCollision(false)
+        a:K2_DestroyActor()
+        log("npc: retired %s",key)
+    end
 end
 
 local function mirror()
@@ -449,7 +483,6 @@ local function mirror()
     else
         stopSpawners()
     end
-    adoptSummon()
     if not hostList then return end
     local wanted = {}
     for key in pairs(hostList) do
@@ -458,15 +491,9 @@ local function mirror()
         if a then
             if iOwn(key) then untame(a, key) else tame(a, key) end
             wanted[a:GetAddress()] = true
-        elseif r and not pending then
-            local className = r.class:match("%.([^%.]+)$") or r.class
-            local before = {}
-            local ok, found = pcall(FindObjects, 0, className, "", 0, 0x10, false)
-            for _, x in ipairs((ok and found) or {}) do before[x:GetAddress()] = true end
-            if not StaticFindObject(r.class) then pcall(LoadAsset, (r.class:gsub("_C$", ""))) end
-            pending = { key = key, className = className, before = before, t = now() }
-            console(r.class)
-            log("npc: skapar kopia av värdens %s (%s)", key, className)
+        elseif r then
+            local copy=M.spawnCopy(key,r)
+            if copy then wanted[copy:GetAddress()]=true end
         end
     end
     for key, a in pairs(npcs) do
@@ -693,7 +720,7 @@ end
 
 function M.reset()
     npcs, lastScan, lastList, remote, hostList, hostListAt = {}, -100, -100, {}, nil, nil
-    copies, tamed, hidden, pending, clockOffset = {}, {}, {}, nil, {}
+    copies, tamed, hidden, retryAt, clockOffset = {}, {}, {}, {}, {}
     owner, lastSwitch, healthSeen, deadKeys = {}, {}, {}, {}
     clearedAt, clearSince = nil, nil
     M.stoppedSpawners = {}
@@ -794,6 +821,10 @@ function M.handle(msg)
     elseif kind == "npc" then
         local key = msg[3]
         if iOwn(key) then return true end
+        for i=5,9 do
+            local v=tonumber(msg[i])
+            if not v or v~=v or math.abs(v)>1e8 then return true end
+        end
         local st = tonumber(msg[10]) or now()
         local off = now() - st
         if not clockOffset[key] or off < clockOffset[key] then clockOffset[key] = off end
@@ -835,7 +866,7 @@ function M.handle(msg)
         if isHost then return true end
         local list = {}
         for key in (msg[3] or ""):gmatch("[^,]+") do list[key] = true end
-        for key in pairs(remote) do if not list[key] then remote[key] = nil end end
+        for key in pairs(remote) do if not list[key] then M.retire(key) end end
         hostList, hostListAt = list, now()
         return true
     end

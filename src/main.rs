@@ -32,7 +32,7 @@ fn routed(src: u8, dst: u8, line: &str) -> bool {
         "pinv" | "pinvd" | "give" | "needmat" | "givemat" => dst != 0,
         "boxq" | "boxd" | "chargeback" | "npcdone" | "npchit" | "swg" | "swk" | "swe" => dst == 1,
         "npcbite" | "swa" => src == 1 && dst != 0,
-        "boxs" | "npcspent" | "npcown" | "npcs" | "npc" | "charge" | "swn" | "swp" | "swd" => {
+        "cargo" | "boxs" | "npcspent" | "npcown" | "npcs" | "npc" | "charge" | "swn" | "swp" | "swd" => {
             src == 1
         }
         _ => true,
@@ -541,6 +541,19 @@ mod tests {
         });
         assert_eq!(result.unwrap(), 42);
         assert_eq!(attempts, 4);
+    }
+    #[test]
+    fn host_authority_for_enemies_and_cargo() {
+        for event in ["swn", "swd", "swp", "cargo"] {
+            let line = format!("{event}|1|243|19");
+            assert!(routed(1, 0, &line));
+            assert!(routed(1, 3, &line));
+            assert!(!routed(2, 0, &line));
+            assert!(!routed(2, 3, &line));
+        }
+        assert!(routed(2, 1, "swk|1|243|19"));
+        assert!(!routed(2, 0, "swk|1|243|19"));
+        assert!(!routed(2, 3, "swk|1|243|19"));
     }
     #[test]
     fn no_broadcast_transfers() {

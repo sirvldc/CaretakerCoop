@@ -118,17 +118,17 @@ local function centres()
 end
 
 local function keysAround(h, places, radius)
-    local set = {}
+    local set,complete = {},#places>0
     for _, c in ipairs(places) do
         local out = {}
-        pcall(function() h:GetParticlesInSphere(c, radius, out, true) end)
+        if not pcall(function() h:GetParticlesInSphere(c, radius, out, true) end) then complete=false end
         for _, k in ipairs(out) do
             local kk = k
             pcall(function() kk = k:get() end)
             set[kk] = true
         end
     end
-    return set
+    return set,complete
 end
 
 local function particleFields(h, k)
@@ -168,20 +168,77 @@ end
 
 -- Host ---------------------------------------------------------------------
 
+-- A particle index can be reused. Tag each announced lifetime and wait
+-- for the host scan to confirm disappearance before acknowledging a kill.
+local serial,dying,catchup=0,{},{}
+-- Send current templates to late arrivals. Positions alone cannot spawn a copy.
+function M.catchup(id)
+    if not isHost then return end
+    local replay={}
+    for k,g in pairs(known) do
+        if not dying[k] then replay[k]=g end
+    end
+    catchup[id]=replay
+end
+local function announce(k)
+    serial=serial+1
+    known[k]=tostring(serial)
+    return known[k]
+end
+function M.confirmDeaths(h,near)
+    for k,d in pairs(dying) do
+        if d.observed or not near[k] then
+            if d.request then
+                log("swarm: confirmed %d lifetime %s by %s",k,known[k],d.observed and "death" or "scan")
+            end
+            net.send("swd",tostring(k),known[k])
+            known[k],dying[k]=nil,nil
+        elseif d.tries<3 then
+            d.tries=d.tries+1
+            pcall(function() h:KillParticle(k) end)
+            near[k]=nil
+        else
+            log("swarm: removal unconfirmed %d lifetime %s",k,known[k])
+            -- Engine refused removal. Reconcile all copies with the host.
+            net.send("swd",tostring(k),known[k])
+            known[k],dying[k]=nil,nil
+        end
+    end
+end
 local function hostScan(h)
-    local near = keysAround(h, centres(), RADIUS)
+    local near,complete = keysAround(h, centres(), RADIUS)
+    if not complete then return end
+    M.confirmDeaths(h,near)
     for k in pairs(near) do
         if not known[k] then
-            known[k] = true
             local ok, fields = pcall(particleFields, h, k)
-            if ok and fields then net.send("swn", tostring(k), table.unpack(fields)) end
+            if ok and fields then
+                fields[13]=announce(k)
+                net.send("swn",tostring(k),table.unpack(fields))
+            end
         end
     end
     for k in pairs(known) do
-        if not near[k] then
+        if not near[k] and not dying[k] then
+            net.send("swd",tostring(k),known[k])
             known[k] = nil
-            net.send("swd", tostring(k))
         end
+    end
+    for id,replay in pairs(catchup) do
+        local budget=16
+        for k,g in pairs(replay) do
+            replay[k]=nil
+            if known[k]==g and near[k] and not dying[k] then
+                local ok,fields=pcall(particleFields,h,k)
+                if ok and fields then
+                    fields[13]=g
+                    net.to(id,"swn",tostring(k),table.unpack(fields))
+                end
+                budget=budget-1
+                if budget==0 then break end
+            end
+        end
+        if not next(replay) then catchup[id]=nil end
     end
     -- Reading every particle each scan made 30-40 ms stalls among large swarms
     -- (2026-11-24): over POS_PER_SCAN they take turns.
@@ -245,8 +302,17 @@ end
 
 local deathLogged = 0
 local function onDeath(ctx, key)
-    if isHost or selfKilling then return end
+    if selfKilling then return end
     local k = key:get()
+    if isHost then
+        -- A nest can reuse a slot before the next sphere query. Queue the
+        -- death on this lifetime and never retry it against a replacement.
+        if known[k] then
+            dying[k]=dying[k] or {}
+            dying[k].observed=true
+        end
+        return
+    end
     local hk = hostOf[k]
     if not hk then return end
     local mine, who = false, "-"
@@ -262,7 +328,7 @@ local function onDeath(ctx, key)
         deathLogged = deathLogged + 1
         log("svärm: kopia %s dog, skadad av %s%s", hk, who, mine and " (jag)" or "")
     end
-    if mine then myKills[#myKills + 1] = hk end
+    if mine and meta[hk] then myKills[hk]=meta[hk] end
 end
 
 local function hookDeath()
@@ -365,7 +431,8 @@ local function guestScan(h)
         end
     end
     local me = myPlace()
-    local around = keysAround(h, centres(), GUEST_RADIUS)
+    local around,complete = keysAround(h, centres(), GUEST_RADIUS)
+    if not complete then return end
     lastAround = around
     hookDeath()
     hookEggs()
@@ -374,11 +441,14 @@ local function guestScan(h)
         log("svärm: slog äggsäck %s (%.1f), till värden", e[1]:match("[^.]+$"), e[2] or 0)
     end
     eggHits = {}
-    for _, hk in ipairs(myKills) do
-        local k = copies[hk]
-        if k then hostOf[k] = nil end
-        copies[hk], meta[hk], killedAt[hk] = nil, nil, now()
-        net.send("swk", hk)
+    for hk,record in pairs(myKills) do
+        if record==meta[hk] then
+            local k = copies[hk]
+            if k then hostOf[k] = nil end
+            copies[hk], meta[hk], killedAt[hk] = nil, nil, now()
+            pending[hk]=nil
+            net.send("swk",hk,record.serial)
+        end
     end
     myKills = {}
     -- Copies that vanished without a kill are made again from the host's
@@ -418,6 +488,7 @@ end
 
 function M.reset()
     lastScan, startedAt, known, copies, hostOf, pending = -100, nil, {}, {}, {}, {}
+    dying,catchup={},{}
     sentOwn, myKills, spawnersStopped, handlerPath = {}, {}, {}, nil
     eggHits = {}
     spawnerPlaces = {}
@@ -431,7 +502,7 @@ function M.tick()
     local h = handler()
     if not h then return end
     hookBurst()
-    if isHost then hostScan(h) else guestScan(h) end
+    if isHost then hookDeath() hostScan(h) else guestScan(h) end
 end
 
 function M.handle(msg)
@@ -439,8 +510,16 @@ function M.handle(msg)
     if kind == "swn" then
         if isHost then return true end
         local hk = msg[3]
-        if copies[hk] then return true end
+        if copies[hk] and meta[hk] and meta[hk].serial==msg[16] then return true end
+        if copies[hk] then
+            local old=copies[hk]
+            hostOf[old],copies[hk]=nil,nil
+            local h=handler()
+            if h then killLocal(h,old) end
+        end
+        pending[hk],killedAt[hk]=nil,nil
         local p = parseParticle(msg, 4)
+        p.serial=msg[16]
         local h = handler()
         local k = h and spawn(h, p)
         meta[hk] = p
@@ -449,6 +528,7 @@ function M.handle(msg)
     elseif kind == "swd" then
         if isHost then return true end
         local hk = msg[3]
+        if msg[4] and meta[hk] and meta[hk].serial~=msg[4] then return true end
         pending[hk], meta[hk] = nil, nil
         local k = copies[hk]
         if k then
@@ -498,10 +578,14 @@ function M.handle(msg)
         local h = handler()
         local k = h and spawn(h, parseParticle(msg, 4))
         if k then
-            known[k] = true
-            net.to(net.sender,"swa", msg[3], tostring(k))
+            if known[k] then
+                net.send("swd",tostring(k),known[k])
+                dying[k]=nil
+            end
+            msg[16]=announce(k)
+            net.to(net.sender,"swa",msg[3],tostring(k),known[k])
             for id,peer in pairs(M.peers or {}) do
-                if id~=net.sender and peer.last then net.to(id,"swn",tostring(k),table.unpack(msg,4)) end
+                if id~=net.sender and peer.last then net.to(id,"swn",tostring(k),table.unpack(msg,4,16)) end
             end
         else
             log("svärm: gästens djur %s gick inte att skapa här (%s)", msg[3], tostring(msg[4]))
@@ -515,7 +599,7 @@ function M.handle(msg)
             local h = handler()
             if h and lastAround[k] then pcall(function()
                 local q = h:GetParticle(k)
-                meta[hk] = { tpl = pathOf(q.SwarmTemplate), vel = { X = 0, Y = 0, Z = 0 },
+                meta[hk] = { serial=msg[5], tpl = pathOf(q.SwarmTemplate), vel = { X = 0, Y = 0, Z = 0 },
                     rot = { X = q.Rotation.X, Y = q.Rotation.Y, Z = q.Rotation.Z, W = q.Rotation.W }, sleeping = q.bSleeping, t = now() }
             end) end
         end
@@ -543,10 +627,14 @@ function M.handle(msg)
         if not isHost then return true end
         local k = tonumber(msg[3])
         local h = handler()
-        if k and h then
-            known[k] = nil
-            pcall(function() h:KillParticle(k) end)
-            log("svärm: djur %d dödat av den andra", k)
+        if k and h and known[k] and known[k]==msg[4] and not dying[k] then
+            dying[k]={tries=1,request=true}
+            local ok,err=pcall(function() h:DamageParticle(k,10000) end)
+            if not ok and not dying[k].observed then
+                log("swarm: damage unavailable %s",tostring(err))
+                pcall(function() h:KillParticle(k) end)
+            end
+            log("swarm: guest kill request %d",k)
         end
         return true
     end

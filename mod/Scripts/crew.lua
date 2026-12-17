@@ -6,7 +6,7 @@ local anim=require("anim")
 local gear=require("gear")
 local hud=require("hud")
 local M={peers={}}
-local pc,log,mine,boxes,body,lastPoseSent
+local pc,log,mine,boxes,body,lastPoseSent,passenger
 local function valid(a) return a and a:IsValid() end
 local function spawn()
     local body=pc().Pawn
@@ -47,7 +47,7 @@ function M.init(slot,printer,controller,containers,console)
     hud.init(log,pc)
     M.name=net.nickname or ("Caretaker "..slot)
     M.peers={}
-    body,lastPoseSent,M.paused=nil,nil,false
+    body,lastPoseSent,M.paused,passenger=nil,nil,false,nil
     for i=1,4 do
         if i~=mine then
             local p={id=i,anim=anim.create(),inv=require("peerinv").create(),history={}}
@@ -205,7 +205,31 @@ local function place(p,t)
     end
     p.anim.applyPawn(p.actor,q.paused and {fwd=0,right=0,up=0} or nil,delay,q.ladder)
 end
+-- Unreal stops based movement during Escape while the host still sails.
+-- Apply the saved deck offset to the actual pawn, never the menu camera,
+-- a possessed vehicle or a replacement body after death.
+function M.followPaused()
+    local s=lastPoseSent
+    if not M.paused or not passenger or not s or s[5]=="" then return end
+    local pawn=pc().Pawn
+    if not valid(pawn) or pawn:GetAddress()~=passenger or boat.respawning then passenger=nil return end
+    local b=boat.find(s[5])
+    if not valid(b) then return end
+    local dest=U.GetKismetMathLibrary():TransformLocation(b:GetTransform(),
+        {X=tonumber(s[1]),Y=tonumber(s[2]),Z=tonumber(s[3])})
+    local at=pawn:K2_GetActorLocation()
+    local d=(at.X-dest.X)^2+(at.Y-dest.Y)^2+(at.Z-dest.Z)^2
+    if d>3000^2 then passenger=nil return end
+    if d>.25 then
+        pawn:K2_SetActorLocation(dest,false,{},true)
+        local pos=pawn:K2_GetActorLocation()
+        local err=math.sqrt((pos.X-dest.X)^2+(pos.Y-dest.Y)^2+(pos.Z-dest.Z)^2)
+        M.carried=(M.carried or 0)+math.sqrt(d)
+        M.deckError=math.max(M.deckError or 0,err)
+    end
+end
 function M.frame()
+    if M.paused then M.followPaused() end
     local t=boat.frameNow()
     for _,p in pairs(M.peers) do
         if p.last and valid(p.actor) then place(p,t) end
@@ -218,14 +242,25 @@ local function send()
     local okPause,paused=pcall(function() return U.GetGameplayStatics():IsGamePaused(controller) end)
     local t=os.clock()
     if okPause and paused then
-        if not M.paused then log("menu open, holding last pose") end
+        if not M.paused then
+            M.carried,M.deckError=0,0
+            log("menu open, holding last pose")
+            if passenger and lastPoseSent then
+                local b=boat.find(lastPoseSent[5])
+                if valid(b) then
+                    local l,r=b:K2_GetActorLocation(),b:K2_GetActorRotation()
+                    log("menu deck %s %.1f %.1f %.1f %.2f %.2f %.2f",lastPoseSent[5],l.X,l.Y,l.Z,RotP(r),r.Yaw,r.Roll)
+                end
+            end
+        end
         M.paused=true
         M.resumeAt=t+.15
     elseif M.paused and t>=M.resumeAt then
         M.paused=false
-        log("menu closed, resuming movement")
+        log("menu closed, resuming movement, deck motion %.1f cm, error %.1f cm",M.carried or 0,M.deckError or 0)
     end
     if M.paused then
+        M.followPaused()
         local s=lastPoseSent
         if s then net.send("pos",s[1],s[2],s[3],s[4],s[5],string.format("%.3f",t),s[6].."P") end
         return
@@ -261,6 +296,7 @@ local function send()
     end)
     if ok and key then deck,loc,r=key,rel,{Yaw=rot} end
     local s={string.format("%.1f",loc.X),string.format("%.1f",loc.Y),string.format("%.1f",loc.Z),string.format("%.2f",r.Yaw),deck,flags}
+    passenger=deck~="" and a:GetAddress()==body:GetAddress() and body:GetAddress() or nil
     lastPoseSent=s
     net.send("pos",s[1],s[2],s[3],s[4],s[5],string.format("%.3f",t),flags)
     if body:IsA(StaticFindObject("/Script/Engine.Character")) then anim.send(body,os.clock()) end

@@ -316,7 +316,7 @@ def verify_sync(base):
     print("PASS peer inventory, quest replay, anchored helm timeout and checkpoint")
 
 
-def test(previous=None, sync=False):
+def test(previous=None, sync=False, guest=None, probe=None):
     steam, win = app.detect()
     if app.running() or not app.installed(win):
         raise RuntimeError("Requires Voyage closed and installed mod")
@@ -336,7 +336,7 @@ def test(previous=None, sync=False):
         script = win / "ue4ss/Mods/CaretakerCoop/Scripts" / src.name
         if script.resolve() != script or app.digest(script) != app.digest(src):
             raise RuntimeError("Install current scripts before testing")
-    peer = Peer(base) if sync else None
+    peer = (guest or probe)(base) if guest or probe else Peer(base) if sync else None
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 47836))
     procs = []
@@ -352,18 +352,25 @@ def test(previous=None, sync=False):
             time.sleep(0.1)
         raise TimeoutError
 
+    game_slot = 2 if guest else 1
     try:
         for i in [1, 2]:
             folder, box = app.prepare(
-                win if i == 1 else base / "Win64", i, world, seed if i == 1 else None
+                win if i == game_slot else base / "Win64",
+                i,
+                world,
+                seed if i == 1 else None,
             )
-            if i == 1:
-                host, channel = folder, box
+            if i == game_slot:
+                game_profile = folder
+            else:
+                peer_box = box
             p = app.start_bridge(i, "127.0.0.1", box, folder, key, False)
             procs.append((p, box))
             wait(lambda: (box / "ready").exists(), 15)
         print("Prepared copied world", world, flush=True)
-        app.launch(steam, host, 1)
+        box = peer_box
+        app.launch(steam, game_profile, game_slot)
         wait(app.running, 90)
         sent = set()
         records = []
@@ -388,6 +395,10 @@ def test(previous=None, sync=False):
                 except OSError:
                     continue
                 for m in lines:
+                    if guest or probe:
+                        if m.startswith("2|" if guest else "1|"):
+                            peer.observe(m)
+                        continue
                     if peer and m.startswith(
                         (
                             "1|pos|",
@@ -426,7 +437,9 @@ def test(previous=None, sync=False):
                     print("sent", marker, flush=True)
             time.sleep(0.05)
         shutil.copyfile(win / "ue4ss/UE4SS.log", base / "result.log")
-        if peer:
+        if guest or probe:
+            peer.verify()
+        elif peer:
             verify_sync(base)
     finally:
         for p, ch in procs:

@@ -1451,10 +1451,108 @@ end
 local STUCK_SECONDS, STUCK_PER_TICK, STUCK_NEAR = 10, 100, 3000
 local stuckSeen, stuckPass, lastStuckScan = {}, nil, -100
 
+-- World streaming and player inventories do not follow the ocean loot
+-- generator. Never purge these as client-only flotsam.
+function M.keepCargo(a,item)
+    local n=item:GetFName():ToString()
+    if n:match("^DA_Memory_") or n:match("^DA_Item_PlayerBox") or n:find("Container",1,true)
+        or n:find("Crate",1,true) or looseIds[looseName(a)] then return true end
+    local ok,b=pcall(function()
+        local parent=a.RootComponent:GetAttachParent()
+        return alive.of(parent) and require("boat").isBoat(parent:GetOwner())
+    end)
+    return ok and b
+end
+
+-- Fixed asset catalog only. Cross-check two successive host observations
+-- before creating deck cargo absent from the guest's checkpoint.
+M.cargoAssets={}
+for _,size in ipairs({"Small","Medium","Large"}) do
+    M.cargoAssets["DA_Item_PlayerBox"..size]="Items/"
+end
+for _,size in ipairs({"Small","Large","Large_Heavy"}) do
+    M.cargoAssets["DA_ItemLoot_Crate"..size]="Loot/New/Metal/"
+end
+for _,model in ipairs({"A","B","C","D","A_Angle","B_Angle","C_Angle","D_Angle","A_Vert","B_Vert","C_Vert","D_Vert"}) do
+    M.cargoAssets["DA_Item_Shipping_Container_"..model]="Loot/New/Metal/Shipping_Containers/"
+end
+M.cargoAssets.DA_Prop_LargeCrate="Props/"
+M.cargoAt,M.absent={},{}
+function M.offerCargo(a,id)
+    if not M.isHost or not id or not alive.of(a) then return end
+    local key=wire(id)
+    if (M.cargoAt[key] or -100)+8>now() or watching[key] or remote[key] or onBack[key] then return end
+    M.cargoAt[key]=now()
+    local name=itemName(a)
+    if not M.cargoAssets[name] then return end
+    local comp=a.RootComponent
+    local parent=comp:GetAttachParent()
+    if not alive.of(parent) or a.bHidden or not a:GetActorEnableCollision() then return end
+    local b=parent:GetOwner()
+    local boat=require("boat")
+    if not alive.of(b) or not boat.isBoat(b) then return end
+    local kml=StaticFindObject(KML)
+    local rel=kml:MakeRelativeTransform(comp:K2_GetComponentToWorld(),b:GetTransform())
+    local t,r=rel.Translation,kml:Quat_Rotator(rel.Rotation)
+    net.send("cargo",key,name,boat.keyOf(b),f1(t.X),f1(t.Y),f1(t.Z),f1(RotP(r)),f1(r.Yaw),f1(r.Roll))
+end
+
+function M.receiveCargo(m)
+    local id,name,key=m[3],m[4],m[5]
+    if M.isHost or net.sender~=1 or not id or not M.cargoAssets[name] or not key or
+        M.removed(id) or hiddenOnBack[id] or remote[id] or early[id] or M.alreadyLinked(id) then return end
+    for i=6,11 do
+        local n=tonumber(m[i])
+        if not n or n~=n or math.abs(n)>10000 then return end
+    end
+    local b=require("boat").find(key)
+    if not alive.of(b) then return end
+    local pc=findById(id)
+    if alive.of(pc) then M.absent[id]=nil return end
+    local last=M.absent[id]
+    if not last or last.name~=name or last.key~=key or now()-last.t>35 then
+        M.absent[id]={t=now(),key=key,name=name}
+        return
+    end
+    if now()-last.t<5 then return end
+    local kml=StaticFindObject(KML)
+    local rel={X=tonumber(m[6]),Y=tonumber(m[7]),Z=tonumber(m[8])}
+    local pos=kml:TransformLocation(b:GetTransform(),rel)
+    -- Match by item and hull position when save IDs differ. Limit lookups
+    -- to this class. Walking every persistent component stalls large bases.
+    local cls=StaticFindObject(PERSIST_CLASS)
+    local size=name:match("^DA_Item_PlayerBox(%a+)$")
+    local class=size and "BP_Inventory_PlayerBox_"..size.."_C" or "BP_DynamicMeshActor_C"
+    for _,actor in ipairs(FindAllOf(class) or {}) do
+        local candidate=alive.of(actor) and actor:GetComponentByClass(cls)
+        if alive.of(candidate) then
+            local a=candidate:GetOwner()
+            if alive.of(a) then
+                local l=a:K2_GetActorLocation()
+                if (l.X-pos.X)^2+(l.Y-pos.Y)^2+(l.Z-pos.Z)^2<55^2 and itemName(a)==name then
+                    local own=idOf(candidate)
+                    if own and not pairedLocal[own] and not ownNew[own] then M.alias(id,own,candidate) end
+                    M.absent[id]=nil
+                    return
+                end
+            end
+        end
+    end
+    local r=kml:ComposeRotators(Rot(tonumber(m[9]),tonumber(m[10]),tonumber(m[11])),b:K2_GetActorRotation())
+    local path="/Game/Data/Assets/"..M.cargoAssets[name]..name.."."..name
+    M.absent[id]={name=name,key=key,t=now()+20}
+    require("drops").handle({"drop","0",id,path,pos.X,pos.Y,pos.Z,RotP(r),r.Yaw,r.Roll,1,"f",key,rel.X,rel.Y,rel.Z})
+    log("cargo: requested missing %s %s",name,id)
+end
+
 local function stuckCheck(a, pass)
     local l = a:K2_GetActorLocation()
     local root=a.RootComponent
     if alive.of(root) and not pass.busy[root:GetAddress()] and a:GetActorEnableCollision() then
+        if M.isHost and alive.of(root:GetAttachParent()) then
+            local pc=a:GetComponentByClass(StaticFindObject(PERSIST_CLASS))
+            if alive.of(pc) then pcall(M.offerCargo,a,idOf(pc)) end
+        end
         pass.positions[a:GetAddress()]={X=l.X,Y=l.Y,Z=l.Z,t=now(),name=a:GetFullName()}
     end
     local near = false
@@ -1586,7 +1684,7 @@ function M.tick()
                 watching[k],flights[k],remote[k]=nil,nil,nil
             end
             held, heldId, weldSent = comp, id, false
-            if id and (wire(id):match("^%-?%d+$") or id:match("^u[hgjk]%d+$")) then
+            if id and (wire(id):match("^%-?%d+$") or wire(id):match("^u[hgjk]%d+$") or wire(id):match("^[hgjk]%-?%d+$")) then
                 local okI, fp = pcall(identOf, comp:GetOwner(), true)
                 if okI and fp then identLeft[wire(id)] = { fp = fp, n = 5 } end
             end
@@ -1734,6 +1832,7 @@ local function resolveIdent(id, pc, tag, x, y, z, moving)
     local anonymous=id=="0" and item:match("^DA_")
     local radius=anonymous and (item:match("^DA_ItemLoot_Crate") and 20 or 35) or IDENT_RADIUS
     local owner = alive.of(pc) and pc:GetOwner()
+    if moving and alive.of(owner) and aliased[id]==pc then return pc end
     if alive.of(owner) and owner:GetClass():GetFName():ToString()==className and matchName(owner)==item then
         local l=owner:K2_GetActorLocation()
         if aliased[id]==pc or (l.X-x)^2+(l.Y-y)^2+(l.Z-z)^2<=IDENT_RADIUS^2 then return pc end
@@ -2100,6 +2199,22 @@ end
 -- drops.lua: the copy of the peer's drop is linked; what came before it is applied.
 -- Keep the fingerprint separate from the most recent pose, since most
 -- packets carry only coordinates. Limit scans when a level is unloaded.
+-- If the level never provided this memory item, use the normal pickup
+-- replication path once. The existing claim callback replays the latest
+-- pose and any throw or landing. Never synthesize a removal or an inventory.
+function M.restoreBall(id,e)
+    if e.requested or M.isHost or e.sender~=1 or not e.pose or M.alreadyLinked(id) then return end
+    local name=e.ident[12]:match("^@BP_DynamicMeshActor_C@(DA_Memory_BasketBall[%w_]*)$")
+    if name~="DA_Memory_BasketBall" and name~="DA_Memory_BasketBall_Blue" then return end
+    local m=e.pose
+    local deck=m[10] or ""
+    if deck~="" and not require("boat").find(deck) then return end
+    local path="/Game/Data/Assets/HumanGrow/Memories/"..name.."."..name
+    e.requested=true
+    require("drops").handle({"drop","0",id,path,m[4],m[5],m[6],m[7],m[8],m[9],1,"w",deck,m[4],m[5],m[6]})
+    log("memory: requested missing %s %s",name,id)
+end
+
 function M.retryMoves()
     local t=now()
     for id,entry in pairs(identLeft) do
@@ -2110,7 +2225,8 @@ function M.retryMoves()
         elseif e.ident and t>=e.retry then
             local m=e.ident
             e.retry=t+2
-            if resolveIdent(id,findById(id),m[12],m[13],m[14],m[15],true) then M.claimed(id) end
+            if resolveIdent(id,findById(id),m[12],m[13],m[14],m[15],true) then M.claimed(id)
+            else M.restoreBall(id,e) end
             return
         end
     end
@@ -2147,6 +2263,7 @@ function M.claimed(id)
 end
 
 function M.handle(msg)
+    if msg[1]=="cargo" then M.receiveCargo(msg) return true end
     if msg[1]=="prop" or msg[1]=="weld" or msg[1]=="drop" then
         local first=msg[1]=="prop" and 4 or msg[1]=="drop" and 5 or 6
         for i=first,first+5 do
@@ -2306,6 +2423,7 @@ end
 -- must not carry over. A freed address with the same save id kept pointing at
 -- the old, invalid component, and old pairings sent our ids as the peer's.
 function M.reset()
+    M.cargoAt,M.absent={},{}
     catchups,waitingDeck={},{}
     flights,looseIds,markers,scan,nextScan,savingUntil,bodyKey={},{},{},nil,0,0,nil
     held, heldId, releasedAt, weldSent, lastHeldSent = nil, nil, nil, false, -100

@@ -576,6 +576,9 @@ local function fitLine(buf, renderT)
     local pts = {}
     for i = #buf, 1, -1 do
         if buf[i].st < renderT - FIT_WINDOW then break end
+        -- Never fit a steering trend through a stop, release or stale sample.
+        if buf[i].held or buf[i].anchored~=buf[#buf].anchored then break end
+        if buf[i+1] and buf[i+1].st-buf[i].st>.25 then break end
         pts[#pts + 1] = buf[i]
     end
     if #pts < 3 then return nil end
@@ -682,7 +685,7 @@ function M.rawSample(key, buf, renderT)
         local span=last.st-prev.st
         -- A mooring can pull the hull right up to the final sample.
         -- Never project that impulse through a hold or its release.
-        if last.held or prev.held or span<0.015 or span>0.25 then return last end
+        if last.held or prev.held or last.anchored~=prev.anchored or span<0.015 or span>0.25 then return last end
         local ahead=math.min(renderT-last.st,0.10)
         local function predict(value,delta,rate)
             return value+ahead*math.max(-rate,math.min(rate,delta/span))
@@ -2200,7 +2203,10 @@ local driveLogAt = 0
 
 function M.tick()
     for key, since in pairs(M.lastOwnerUpdate) do
-        if now()-since > M.ownerGrace then M.releaseBoat(key) end
+        if now()-since > M.ownerGrace then
+            log("boat %s: owner timeout, releasing helm",key)
+            M.releaseBoat(key)
+        end
     end
     scan()
     pcall(orderTicks)
@@ -2274,9 +2280,6 @@ function M.tick()
                     if not okH then log("båt-förtöjningsfel: %s", tostring(errH)) end
                 end
                 sendState(key, actor, false)
-            elseif remote[key] and now() - remote[key].t > M.ownerGrace then
-                log("båt %s: inga uppdateringar, släpper", key)
-                remote[key] = nil
             end
         end
     end
@@ -2324,6 +2327,8 @@ M.ownerSlot, M.lastOwnerUpdate = {}, {}
 function M.releaseBoat(key)
     remote[key], clockOffset[key], peerAuthority[key] = nil,nil,nil
     M.ownerSlot[key], M.lastOwnerUpdate[key], catchup[key] = nil,nil,nil
+    -- A returning driver must follow the current hull, not the pre-timeout deck.
+    lastPlaced[key],placedAt[key]=nil,nil
     local actor = boats[key]
     if isHost and actor and actor:IsValid() and not hold[key] then
         pcall(setHullPhysics,key,actor,true)
@@ -2353,7 +2358,8 @@ function M.acceptOwner(key, driving, claim)
         if owner and r and r.driving and t-r.t<2 then return false end
         remote[key],clockOffset[key]=nil,nil
     end
-    M.ownerSlot[key],M.lastOwnerUpdate[key]=slot,t
+    M.ownerSlot[key]=slot
+    if claim then M.lastOwnerUpdate[key]=t end
     return true
 end
 function M.handle(msg)
@@ -2394,6 +2400,7 @@ function M.handle(msg)
         if not n[i] or n[i]~=n[i] or math.abs(n[i])>=1e9 then return true end
     end
     if msg[15]~="1" and msg[15]~="0" then return true end
+    if msg[14]~="1" and msg[14]~="0" then return true end
     local last = prev and prev.buf[#prev.buf]
     if last and math.abs(n[4]) < 500 and math.abs(n[5]) < 500 and (last.x - n[4]) ^ 2 + (last.y - n[5]) ^ 2 > 2000 * 2000 then
         return true
@@ -2418,6 +2425,7 @@ function M.handle(msg)
             local spike=distance>(350+3000*math.min(elapsed,2))^2
                 or math.abs(n[6]-tail.z)>180+850*math.min(elapsed,1)
                 or math.abs(wrap(n[7]-tail.pitch))>22+65*math.min(elapsed,1)
+                or math.abs(wrap(n[8]-tail.yaw))>25+90*math.min(elapsed,1)
                 or math.abs(wrap(n[9]-tail.roll))>22+65*math.min(elapsed,1)
             if spike then
                 local q=prev.candidate
@@ -2425,20 +2433,24 @@ function M.handle(msg)
                 local consistent=q and st-q.st<.45 and
                     (n[4]-q.x)^2+(n[5]-q.y)^2+(n[6]-q.z)^2<=600^2 and
                     math.abs(wrap(n[7]-q.pitch))<20 and math.abs(wrap(n[9]-q.roll))<20
+                    and math.abs(wrap(n[8]-q.yaw))<25
                 local count=consistent and q.n+1 or 1
-                prev.candidate={x=n[4],y=n[5],z=n[6],pitch=n[7],roll=n[9],n=count,seq=seq,st=st}
+                prev.candidate={x=n[4],y=n[5],z=n[6],pitch=n[7],yaw=n[8],roll=n[9],n=count,seq=seq,st=st}
                 if count<3 then return true end
                 prev.buf={}
             end
         end
     end
-    local off = now() - st
+    -- A rejected wave spike or duplicate timestamp cannot keep a stale
+    -- helm alive. Only a usable pose renews this driver's lease.
+    M.lastOwnerUpdate[key]=now()
+    local off = M.lastOwnerUpdate[key] - st
     -- The smallest delay seen is the clock difference; both games run on the
     -- same kind of clock, so it does not drift.
     if not clockOffset[key] or off < clockOffset[key] then clockOffset[key] = off end
     local buf = (prev and prev.buf) or {}
     if #buf > 0 and st < buf[#buf].st - 5 then buf = {} end   -- sender restarted
-    buf[#buf + 1] = { held=msg[19]=="1", st = st, off = off, x = n[4], y = n[5], z = n[6], pitch = n[7] or 0, yaw = n[8], roll = n[9] or 0 }
+    buf[#buf + 1] = { held=msg[19]=="1", anchored=msg[14]=="1", st = st, off = off, x = n[4], y = n[5], z = n[6], pitch = n[7] or 0, yaw = n[8], roll = n[9] or 0 }
     while #buf > 30 do table.remove(buf, 1) end
     remote[key] = {
         relaxedAt=prev and prev.relaxedAt,

@@ -105,6 +105,9 @@ local function scan()
     for key in pairs(fresh) do
         if not npcs[key] then log("npc: %s (%s) aktiv", key, fresh[key]:GetClass():GetFName():ToString()) end
     end
+    for key in pairs(healthSeen) do
+        if not fresh[key] then healthSeen[key]=nil end
+    end
     npcs = fresh
 end
 
@@ -126,10 +129,12 @@ local function actorFor(key)
 end
 
 local function sendOne(key, a)
+    local addr=a:GetAddress()
     local hs = healthSeen[key]
+    if hs and hs.addr~=addr then hs=nil end
     if not hs or now() - hs.at >= HEALTH_EVERY then
         local okH, h = pcall(healthOf, a)
-        hs = { h = okH and h or (hs and hs.h), at = now() }
+        hs = { addr=addr, h = okH and h or (hs and hs.h), at = now() }
         healthSeen[key] = hs
     end
     -- A dead creature's mesh is a loose ragdoll and the game puts the actor
@@ -615,7 +620,7 @@ local function takeHit(key, dmg)
     end)
     dealing = false
     local okH, h = pcall(healthOf, a)
-    if okH and h then healthSeen[key]={h=h,at=now()} end
+    if okH and h then healthSeen[key]={addr=a:GetAddress(),h=h,at=now()} end
     log("npc: gästen träffade %s (%.0f): %s, liv nu %s", key, dmg, ok and "ok" or tostring(err), okH and tostring(h) or "?")
 end
 
@@ -724,6 +729,8 @@ function M.init(netModule, logFn, localPCFn, nowFn, consoleFn, host)
 end
 
 function M.reset()
+    M.damageWindows={}
+    M.spentAt,M.spentCursor=-100,0
     npcs, lastScan, lastList, remote, hostList, hostListAt = {}, -100, -100, {}, nil, nil
     copies, tamed, hidden, retryAt, clockOffset = {}, {}, {}, {}, {}
     owner, lastSwitch, healthSeen, deadKeys = {}, {}, {}, {}
@@ -736,18 +743,34 @@ end
 local lastMirror = -100
 M.spentAt = -100
 function M.sendSpent()
-    if now() - M.spentAt < 3 or not (M.peer and M.peer()) then return end
+    if now() - M.spentAt < 3 then return end
     M.spentAt = now()
-    local pl = M.peer():K2_GetActorLocation()
-    local list = {}
-    for _, sp in ipairs(FindAllOf("VoyageNPCSpawnerActor") or {}) do
+    local locations={}
+    for _,p in pairs(M.peers or {}) do
+        local a=p.actor
+        if a and a:IsValid() then locations[#locations+1]=a:K2_GetActorLocation() end
+    end
+    if #locations==0 then return end
+    local list={}
+    for _,sp in ipairs(FindAllOf("VoyageNPCSpawnerActor") or {}) do
         pcall(function()
-            if not sp:IsValid() or (tonumber(sp.ToSpawn) or 1) > 0 then return end
-            local l = sp:K2_GetActorLocation()
-            if (l.X - pl.X) ^ 2 + (l.Y - pl.Y) ^ 2 < 40000 ^ 2 and #list < 16 then list[#list + 1] = pathOf(sp) end
+            if not sp:IsValid() or (tonumber(sp.ToSpawn) or 1)>0 then return end
+            local l=sp:K2_GetActorLocation()
+            for _,pl in ipairs(locations) do
+                if (l.X-pl.X)^2+(l.Y-pl.Y)^2<40000^2 then
+                    list[#list+1]=pathOf(sp)
+                    break
+                end
+            end
         end)
     end
-    if #list > 0 then net.send("npcspent", table.concat(list, ";")) end
+    -- Stable pages prevent the first sixteen exhausted spawners from
+    -- starving the rest when the crew is split across different islands.
+    if #list==0 then M.spentCursor=0 return end
+    table.sort(list)
+    local first=(M.spentCursor or 0)%#list+1
+    local last=math.min(first+15,#list)
+    if net.send("npcspent",table.concat(list,";",first,last)) then M.spentCursor=last end
 end
 
 function M.tick()
@@ -778,7 +801,27 @@ function M.tick()
     end
 end
 
+-- Damage is additive. A short sequence window accepts distinct out-of-order
+-- hits while ignoring repeats. A new peer in a reused seat starts fresh.
+M.damageWindows={}
+function M.newDamage(msg)
+    local seat,seq,dmg=net.sender,tonumber(msg[2]),tonumber(msg[4])
+    if not seat or not seq or seq<0 or seq%1~=0 or not dmg or not (dmg>0 and dmg<math.huge) then return end
+    local window=M.damageWindows[seat] or {highest=0,seen={}}
+    if seq<=window.highest-4096 or window.seen[seq] then return end
+    if seq>window.highest then
+        window.highest=seq
+        for n in pairs(window.seen) do
+            if n<=seq-4096 then window.seen[n]=nil end
+        end
+    end
+    window.seen[seq]=true
+    M.damageWindows[seat]=window
+    return dmg
+end
+
 function M.rejoin(slot)
+    M.damageWindows[slot]=nil
     if slot~=1 or isHost then return end
     M.rosterSeq=nil
     for key,r in pairs(remote) do
@@ -863,11 +906,13 @@ function M.handle(msg)
         end
         return true
     elseif kind == "npchit" then
-        if isHost then takeHit(msg[3], tonumber(msg[4]) or 0) end
+        local dmg=isHost and M.newDamage(msg)
+        if dmg then takeHit(msg[3],dmg) end
         return true
     elseif kind == "npcbite" then
         if isHost then return true end
-        local dmg = tonumber(msg[4]) or 0
+        local dmg = net.sender==1 and M.newDamage(msg)
+        if not dmg then return true end
         local from = { X = tonumber(msg[5]) or 0, Y = tonumber(msg[6]) or 0, Z = tonumber(msg[7]) or 0 }
         local dead = false
         pcall(function()

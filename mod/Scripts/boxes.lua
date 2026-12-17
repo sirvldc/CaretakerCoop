@@ -227,10 +227,14 @@ local function setLid(owner, closed)
     pcall(function() if closed then owner:Close() else owner:Open() end end)
 end
 
-local function sendFull(id, inv, k, ack)
+local function sendFull(id, inv, k, ack, correction)
     local c = counts(inv)
     k.counts, k.fp = c, fingerprint(inv)
-    net.send("boxs", props.wire(id), encode(c), ack)
+    -- Keep the correction and receipt together even when boxshort is delayed.
+    -- Only the withdrawing seat has a matching outstanding tag.
+    if not net.send("boxs", props.wire(id), encode(c), ack, correction) and correction then
+        net.send("boxs", props.wire(id), encode(c), ack)
+    end
 end
 
 -- Serialize each guest's edits to a given crate. Other guests' replies may
@@ -238,6 +242,8 @@ end
 -- Keep the previous backpack sample. A shortage can only reverse the
 -- matching new stack increase, never items the player held before the edit.
 local lastPack
+-- One outstanding receipt per crate. A pause or streaming stall can outlast
+-- any timeout. Clear on correction, acknowledgement, disconnect or reset.
 local debits={}
 local function backpack()
     local ok,inv=pcall(function() return localPC():GetInventoryComponent(1) end)
@@ -267,9 +273,9 @@ local function shortage(msg)
     local tag=msg[4]
     local row=debits[tag]
     if isHost or net.sender~=1 or not row or row.id~=msg[3] then return end
-    debits[tag]=nil
     local inv=backpack()
-    if not inv then return end
+    if not inv then return false end
+    debits[tag]=nil
     local c=counts(inv)
     local reverse={}
     for path,n in pairs(decode(msg[5])) do
@@ -308,7 +314,7 @@ local function submit(id,k,d)
     if not net.send("boxd",props.wire(id),encode(d),tag) then return false end
     local claim=credit(d,k.pendingBase)
     k.pendingBase=nil
-    if claim and next(claim) then debits[tag]={id=props.wire(id),credit=claim,at=now()} end
+    if claim and next(claim) then debits[tag]={id=props.wire(id),credit=claim} end
     k.waiting,k.asked=tag,now()
     return true
 end
@@ -420,7 +426,7 @@ function M.releaseSlot(id)
     for _,k in pairs(known) do
         if k.seen then k.seen[id]=nil end
         if k.short then k.short[id]=nil end
-        if id==1 then k.pendingBase=nil end
+        if id==1 then k.pendingBase,k.deferred=nil,nil end
     end
     if id==1 then
         debits={}
@@ -443,7 +449,6 @@ function M.tick()
     if t - lastScan >= SCAN_EVERY then lastScan = t scan() end
     local pawn = localPC().Pawn
     if not (pawn and pawn:IsValid()) then return end
-    for tag,r in pairs(debits) do if t-r.at>15 then debits[tag]=nil end end
     local me = pawn:K2_GetActorLocation()
     for _, cand in ipairs(candidates) do
         local inv = StaticFindObject(cand.path)
@@ -485,7 +490,7 @@ function M.handle(msg)
     local function replay(tag)
         local reply=k.short and k.short[net.sender]
         if reply and reply.tag==tag then net.to(net.sender,"boxshort",id,tag,reply.delta) end
-        sendFull(localId,inv,k,tag)
+        sendFull(localId,inv,k,tag,reply and reply.tag==tag and reply.delta or nil)
     end
     if kind == "boxlid" then
         local closed = msg[4] == "1"
@@ -525,15 +530,28 @@ function M.handle(msg)
             end
         end
         log("lådor: gästen ändrade %s: %s%s", localId, msg[4] or "", short > 0 and (" (" .. short .. " fick inte plats)") or "")
-        sendFull(localId, inv, k, msg[5])
+        local reply=k.short and k.short[net.sender]
+        sendFull(localId,inv,k,tag,reply and reply.tag==tag and reply.delta or nil)
     elseif kind == "boxs" and not isHost then
         local seq=tonumber(msg[2])
         if not seq or (k.seq and seq<=k.seq) then return true end
-        if k.waiting and msg[5]~=k.waiting then return true end
-        if k.waiting then debits[k.waiting]=nil end
+        if k.waiting and msg[5]~=k.waiting then
+            -- Other players can commit while our acknowledgement is in flight.
+            if not k.deferred or seq>k.deferred.seq then k.deferred={seq=seq,data=msg[4]} end
+            return true
+        end
+        if k.waiting then
+            if msg[6] and msg[6]~="" and shortage({"boxshort",msg[2],id,k.waiting,msg[6]})==false then
+                return true -- keep the tag for the next receipt after respawn
+            end
+            debits[k.waiting]=nil
+        end
+        local data=msg[4]
+        if k.deferred and k.deferred.seq>seq then seq,data=k.deferred.seq,k.deferred.data end
+        k.deferred=nil
         k.seq,k.waiting=seq,nil
         local current=counts(inv)
-        local target=decode(msg[4])
+        local target=decode(data)
         local edits,changed=diff(k.counts,current)
         if not changed then k.pendingBase=nil end
         if changed then

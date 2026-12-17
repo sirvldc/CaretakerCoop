@@ -109,11 +109,19 @@ try:
             ):
                 time.sleep(2)
                 shutil.copyfile(binary / "ue4ss/UE4SS.log", base / "guest.log")
-                (channel / "stop").touch()
+                if crash:
+                    # Only the scripted server process created by this fixture.
+                    server.kill()
+                    server.wait(5)
+                    print("Unexpected server loss", flush=True)
+                else:
+                    (channel / "stop").touch()
+                    print("Planned server departure", flush=True)
                 down = True
-                print("Planned server departure", flush=True)
             if (
-                elected.player == 1
+                down
+                and elected.player == 1
+                and elected.key != key
                 and (elected.channel / "game.status").exists()
                 and (elected.folder / "Saved/SaveGames/CC_Checkpoint.sav").exists()
             ):

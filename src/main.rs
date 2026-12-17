@@ -139,8 +139,10 @@ fn snapshot(path: &Path) -> Result<Vec<u8>> {
 // Keep each encrypted background chunk inside one EOS payload. Rejoining
 // players still get their initial world immediately. A tick never repays
 // missed slots in a burst, even if the host was suspended.
-const SAVE_SLICE: usize = 1080;
-const SAVE_INTERVAL: Duration = Duration::from_millis(21);
+// Leave space for live gameplay frames alongside a checkpoint on EOS.
+// A slice takes 8 ms to serialize at 96 kB/s, at about 51 kB/s per peer.
+const SAVE_SLICE: usize = 768;
+const SAVE_INTERVAL: Duration = Duration::from_millis(15);
 
 struct Transfer {
     bytes: Arc<Vec<u8>>,

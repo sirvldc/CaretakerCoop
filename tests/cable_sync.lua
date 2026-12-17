@@ -303,3 +303,29 @@ light.bHiddenInGame=true
 function light:SetHiddenInGame(hidden) self.bHiddenInGame=hidden end
 crew.light(p,{X=1,Y=2,Z=3},90)
 assert(not light.bHiddenInGame)
+
+-- Delayed geometry or direction cannot undo a later rewire.
+assert(power.advanceLead(3,"port",110,"topology"))
+assert(not power.advanceLead(3,"port",100,"direction"),"old direction crossed a rewire")
+assert(power.advanceLead(3,"port",113,"shape"))
+assert(power.advanceLead(3,"port",112,"direction"),"shape blocked a separate direction channel")
+assert(not power.advanceLead(3,"port",111,"direction"))
+assert(not power.advanceLead(3,"port",112,"shape"))
+power.depart(3)
+assert(power.advanceLead(3,"port",1,"direction"))
+
+-- A player can leave before the socket ever streams in.
+local queues={}
+for i=1,100 do
+    local k,v=debug.getupvalue(power.retireLead,i)
+    if not k then break end
+    queues[k]=v
+end
+queues.limited.dock={msg={origin=3}}
+queues.deferred.dock={origin=3}
+queues.deferred.other={origin=4}
+queues.looseInfo.hand={sender=3,held=true}
+queues.follow.hand={}
+power.depart(3)
+assert(not queues.limited.dock and not queues.deferred.dock,"departed player's pending rewire survived")
+assert(queues.deferred.other and not queues.looseInfo.hand and not queues.follow.hand)

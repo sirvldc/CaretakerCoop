@@ -135,3 +135,25 @@ endPull[1].held,endPull[2].held=true,false
 assert(boat.rawSample("k",endPull,.12).z==120)
 endPull[1].held=false
 assert(boat.rawSample("k",endPull,.12).x>30)
+
+-- Wave-induced yaw glitches need the same confirmation as pitch and roll.
+local function turn(seq,yaw,anchor)
+    boat.handle({"boat",seq,"id55",110000,85000,300,0,yaw,0,350,0,0,0,anchor or "0","0",seq*.05,0,0,"0"})
+end
+turn(1,179)
+turn(2,-179)
+turn(3,0)
+assert(remote.id55.seq==2,"single heading flip reached the deck")
+turn(4,-178,"1")
+turn(5,-176,"0")
+local path=remote.id55.buf
+assert(boat.rawSample("id55",path,.29).yaw==-176,"inherited angular prediction through anchor release")
+turn(6,-174)
+assert(boat.rawSample("id55",remote.id55.buf,.35).yaw>-174)
+
+-- Rejected samples must not renew the driver's lease during a stall.
+boat.lastOwnerUpdate.id55=88
+turn(7,5)
+assert(boat.lastOwnerUpdate.id55==88,"bad yaw kept helm alive")
+turn(8,-172)
+assert(boat.lastOwnerUpdate.id55==100)

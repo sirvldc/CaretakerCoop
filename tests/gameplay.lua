@@ -77,6 +77,12 @@ if regression then
         boxes.handle({"boxs","4","22","/Game/I.I=10",sent[#sent][4]})
         boxes.handle({"boxs","3","22","/Game/I.I=9",req[4]})
         assert(counts==10,"stale reply")
+        counts=9
+        boxes.handle({"boxs","5","22","/Game/I.I=10"})
+        local ack=sent[#sent][4]
+        boxes.handle({"boxs","7","22","/Game/I.I=6","3:15"})
+        boxes.handle({"boxs","6","22","/Game/I.I=9",ack})
+        assert(counts==6,"lost newer host state while waiting for own receipt")
     elseif regression=="helm" then
         local boat=require("boat")
         boat.init(net,nothing,player,clock,true)
@@ -201,6 +207,7 @@ if seat then
     build.nearest=crew.nearest
     replies,received=0,0
     carried,shortages=5,0
+    local shortageTags={}
     local pack=named("Pack",{
         GetAllItems=function() return {item} end,
         GetNumItems=function()return carried end,
@@ -209,6 +216,16 @@ if seat then
     function withdrawing()
         pc.GetInventoryComponent=function()return pack end
         edit(0)
+    end
+    function receiptCount()
+        local n=0
+        for _ in pairs(crateReceipts or {}) do n=n+1 end
+        return n
+    end
+    function stallReceipt()
+        time=time+20
+        boxes.tick()
+        link.flush()
     end
     function take(n)
         assert(counts>=n)
@@ -240,13 +257,33 @@ if seat then
         assert(link.send(kind,...))
         link.flush()
     end
+    function deliverCorrection()
+        if not delayed then return end
+        link.sender=1
+        boxes.handle(delayed)
+        delayed=nil
+    end
     function pull()
         link.read(function(id,m)
             if m[1]=="joined" then return end
             if m[1]=="left" then boat.releaseSlot(id) end
             link.sender=id
-            if m[1]=="boxshort" then shortages=shortages+1 end
-            if m[1]=="boxs" then received=received+1 end
+            if m[1]=="boxshort" then
+                -- A retry can repeat an earlier receipt while another
+                -- player's withdrawal is still in flight.
+                if not shortageTags[m[4]] then
+                    shortageTags[m[4]]=true
+                    shortages=shortages+1
+                end
+                if delayCorrection then delayed=m return end
+            end
+            if m[1]=="boxs" then
+                received=received+1
+                if m[5] and m[5]:match("^[234]:%d+$") then
+                    crateReceipts=crateReceipts or {}
+                    crateReceipts[m[5]]=true
+                end
+            end
             if m[1]=="givemat" then replies=replies+1 end
             if boat.handle(m) or build.handle(m) then return end
             assert(crew.receive(id,m) or boxes.handle(m) or machines.handle(m) or power.handle(m),m[1])

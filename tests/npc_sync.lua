@@ -89,3 +89,49 @@ end
 pose(7,25)
 list(8)
 assert(n==2,"failed scan created duplicate shark")
+
+-- Applying the same combat event twice would deal real damage twice.
+local peer={sender=1}
+local hits=0
+local pawn={K2_GetActorLocation=function()return {X=0,Y=1,Z=0} end}
+function FindFirstOf() return {DoDamage=function()hits=hits+1 end} end
+npc.init(peer,function()end,function()return {Pawn=pawn}end,function()return t end,spawn,false)
+local function bite(seq,dmg)
+    npc.handle({"npcbite",seq,"id7",dmg,0,0,0})
+end
+bite(60,12)
+bite(60,12)
+bite(58,12)
+bite(58,12)
+bite(61,-100)
+assert(hits==2,"duplicate or invalid damage applied, or a distinct late bite dropped")
+npc.rejoin(1)
+bite(1,12)
+assert(hits==3,"damage clock survived reconnect")
+
+-- Spent spawners near a distant third player and beyond the first batch
+-- must eventually arrive, even while the first player stays put.
+local seen={}
+local function doll(x)
+    return {IsValid=function()return true end,K2_GetActorLocation=function()return {X=x,Y=0} end}
+end
+local exhausted={}
+for i=1,36 do
+    local sp=doll(i==36 and 90000 or 0)
+    sp.ToSpawn=0
+    function sp:GetFullName() return "NPC /Test.Spawner"..i end
+    exhausted[i]=sp
+end
+function FindAllOf() return exhausted end
+npc.init({send=function(kind,paths)
+    assert(kind=="npcspent")
+    local count=0
+    for p in paths:gmatch("[^;]+") do seen[p]=true count=count+1 end
+    assert(count<=16)
+    return true
+end},function()end,function()end,function()return t end,spawn,true)
+npc.peer=function()return doll(0)end
+npc.peers={[2]={actor=doll(0)},[3]={actor=doll(90000)}}
+npc.spentAt=-100
+for i=1,3 do t=t+4 npc.sendSpent() end
+for i=1,36 do assert(seen["/Test.Spawner"..i],"missing exhausted spawner "..i) end

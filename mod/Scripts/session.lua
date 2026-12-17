@@ -116,7 +116,6 @@ function S.start(profile,role,printer)
         local id=crew.nearest(loc)
         if id then return id,crew.peers[id].actor end
     end
-    w.swarms.peers=crew.peers
     w.npc.boats=w.boat.list
     w.boxes.init(net,log,pc,now,w.props,host)
     w.machines.init(net,log,pc,now,w.props,w.boxes,host)
@@ -132,6 +131,9 @@ function S.start(profile,role,printer)
     local function key() return profile end
     inv.init(log,pc,{role=function() return role end,guestKey=key,guestNameKey=function() end,home=key,ownOrigin=function() end},profile,w.props)
     crew.init(slot,log,pc,w.boxes,summon)
+    -- crew.init replaces the table, including on a map reload.
+    w.npc.peers=crew.peers
+    w.swarms.peers=crew.peers
     recovery.init(log,pc)
     w.props.ignoreActor=w.boxes.skip
     for _,name in ipairs({"npc","props","vehicles","power"}) do

@@ -1713,6 +1713,7 @@ local function handleDir(msg)
         if r.owner and r.owner~=(msg.origin or net.sender) then return end
         local a,b=findSocket(r.a),findSocket(r.b)
         if M.samePair(r,a,b) then
+            if theirA~=r.a and theirA~=r.b then return end
             if theirA==r.b then da,db=db,da end
             if da==1 or da==2 then a:SetSocketDirectionType(da)
             elseif db==1 or db==2 then b:SetSocketDirectionType(db) end
@@ -1723,7 +1724,8 @@ local function handleDir(msg)
     if not (c and c:IsValid()) then
         -- The host's snapshot arrives before the guest's world has its cables,
         -- and before the world change that resets this module.
-        dirWaiting[key] = dirWaiting[key] or { msg = msg, untilT = now() + 60 }
+        local w=dirWaiting[key]
+        if not w or w.msg~=msg then dirWaiting[key]={msg=msg,untilT=now()+60} end
         return
     end
     dirWaiting[key] = nil
@@ -1761,6 +1763,13 @@ function M.advanceLead(sender,key,seq,mode)
     M.leadClocks[sender]=clocks
     local row=clocks[key] or {}
     clocks[key]=row
+    -- Geometry and direction are independent, but neither may be from
+    -- an earlier connection on this sender's cable.
+    if mode=="direction" or mode=="shape" then
+        if n<=math.max(row.topology or -1,row[mode] or -1) then return false end
+        row[mode]=n
+        return true
+    end
     if mode=="topology" then
         if n<=(row.topology or -1) then return false end
         row.topology=n
@@ -2446,6 +2455,7 @@ local function handleShape(msg)
     end
     if #pts < 2 then return end
     if msg[5] and msg[5] ~= "" then pts.boat = msg[5] end
+    pts.sender,pts.seq=net.sender,tonumber(msg[2])
     shapeLast[key] = pts
     shapeWanted[key] = { pts = pts, t = now() }
 end
@@ -2718,6 +2728,25 @@ function M.retireLead(key,sender)
 end
 function M.depart(slot)
     M.leadClocks[slot]=nil
+    -- Deferred work runs outside dispatch, possibly after this seat has
+    -- been reassigned. Preserve completed socket pairs and other players.
+    for key,w in pairs(limited) do
+        if w.msg.origin==slot then limited[key],missingSince[key]=nil,nil end
+    end
+    for key,msg in pairs(deferred) do
+        if msg.origin==slot then deferred[key],missingSince[key]=nil,nil end
+    end
+    for key,row in pairs(looseInfo) do
+        if row.sender==slot then
+            retries[key],follow[key],looseInfo[key]=nil,nil,nil
+        end
+    end
+    for key,pts in pairs(shapeLast) do
+        if pts.sender==slot then shapeLast[key],shapeWanted[key],shapeBuilt[key]=nil,nil,nil end
+    end
+    for key,w in pairs(dirWaiting) do
+        if w.msg.origin==slot then dirWaiting[key]=nil end
+    end
     M.joiners[slot]=nil
     if pass and pass.targets then pass.targets[slot]=nil end
     for id,row in pairs(M.lines) do if row.sender==slot then M.clearLine(id) end end
@@ -3030,12 +3059,30 @@ function M.handle(msg)
         return true
     end
     if msg[1] == "cable" then
-        if M.advanceLead(net.sender,msg[3],msg[2],"topology") then handleCable(msg) end
+        local key=msg[3]
+        if M.advanceLead(net.sender,key,msg[2],"topology") then
+            local row=M.leadClocks[net.sender][key]
+            local old=shapeLast[key]
+            if old and old.sender==net.sender and old.seq<row.topology and
+                (row.a~=msg[5] or row.b~=msg[6]) then
+                shapeLast[key],shapeWanted[key],shapeBuilt[key]=nil,nil,nil
+            end
+            row.a,row.b=msg[5],msg[6]
+            local w=dirWaiting[key]
+            if w and w.msg.origin==net.sender and tonumber(w.msg[2])<tonumber(msg[2]) then dirWaiting[key]=nil end
+            handleCable(msg)
+        end
         return true
     end
     if msg[1] == "sockact" then handleSocketAct(msg) return true end
-    if msg[1] == "cdir" then handleDir(msg) return true end
-    if msg[1] == "cshape" then pcall(handleShape, msg) return true end
+    if msg[1] == "cdir" then
+        if M.advanceLead(net.sender,msg[3],msg[2],"direction") then handleDir(msg) end
+        return true
+    end
+    if msg[1] == "cshape" then
+        if M.advanceLead(net.sender,msg[3],msg[2],"shape") then pcall(handleShape,msg) end
+        return true
+    end
     if msg[1] == "give" then receiveGive(msg) return true end
     if msg[1] == "charge" then
         if not isHost then receiveCharges(msg) end
@@ -3056,6 +3103,7 @@ end
 -- A new world in the same game run: the first cable scan must be a fresh
 -- baseline, or every cable of the new world looked changed and was sent.
 function M.reset()
+    dirWaiting={}
     M.leadClocks={}
     M.joiners={}
     for key in pairs(M.direct) do M.clearDirect(key,false) end

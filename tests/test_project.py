@@ -246,6 +246,8 @@ class Gameplay(unittest.TestCase):
         self.lua.execute("""
             require('session').start('test1','host',function() end)
             assert(require('props').slotTag=='h')
+            local peers=require('crew').peers
+            assert(require('npc').peers==peers and require('swarms').peers==peers)
         """)
 
     def test_overlap(self):

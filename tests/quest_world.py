@@ -291,7 +291,7 @@ def verify_sync(base):
         assert error not in log, error
     assert log.count("Rags_to_Riches task 1 requested: true") == 1
     assert "questtask=2" in log and "givemat=1" in log and "pinvd=2" in log
-    assert "inga uppdateringar" in log and "checkpoint request true" in log
+    assert "owner timeout, releasing helm" in log and "checkpoint request true" in log
     assert not any("[CaretakerCoop] error " in m for m in log.splitlines())
     if "crate" in steps:
         assert {"throw", "scrap"} <= steps

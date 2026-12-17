@@ -16,6 +16,7 @@ with socket.socket() as s:
 key = secrets.token_hex(32)
 children = []
 inbox = {1: [], 2: []}
+burst = 48 if "--burst" in sys.argv else 1
 
 
 def path(i):
@@ -66,17 +67,22 @@ try:
     expect(2, "1|joined|0")
     samples = []
     for i in range(110):
+        poses = [f"pos|{i*burst+j+1}|100|200|300|90|boat1" for j in range(burst)]
+        batch = "\n".join("0|" + pose for pose in poses)
+        for messages in inbox.values():
+            messages.clear()
         start = time.perf_counter()
-        pose = f"pos|{i+1}|100|200|300|90|boat1"
-        send(1, "0|" + pose)
-        expect(2, "1|" + pose)
-        send(2, "0|" + pose)
-        expect(1, "2|" + pose)
+        send(1, batch)
+        expect(2, "1|" + poses[-1])
+        send(2, batch)
+        expect(1, "2|" + poses[-1])
         ms = 1000 * (time.perf_counter() - start)
+        for src, dst in [(1, 2), (2, 1)]:
+            assert inbox[dst] == [f"{src}|{pose}" for pose in poses]
         if i >= 10:
             samples.append(ms)
     print(
-        f"PASS {len(samples)} loopback RTTs, median {statistics.median(samples):.2f} ms, p95 {sorted(samples)[94]:.2f} ms"
+        f"PASS {len(samples)} loopback RTTs ({burst} frames each way), median {statistics.median(samples):.2f} ms, p95 {sorted(samples)[94]:.2f} ms"
     )
 finally:
     for p in children:

@@ -162,13 +162,23 @@ def run():
     print("PASS simultaneous final-stack withdrawal conserved all 28 items")
     players[1].edit(7)
     wait(lambda: all(v.snapshot()[1] == 7 for v in players.values()))
+    # The receipt must work even when the targeted correction arrives later.
+    for v in players.values():
+        v.delayCorrection = True
     players[2].take(5)
     players[3].take(5)
+    # Let the game clock advance while neither client consumes its receipt.
+    players[2].stallReceipt()
+    players[3].stallReceipt()
     wait(
         lambda: sum(v.shortages for v in players.values()) == 2
         and all(v.snapshot()[1] == 0 for v in players.values())
     )
     assert sum(v.carried for v in players.values()) == 35
+    for v in players.values():
+        v.deliverCorrection()
+        v.delayCorrection = False
+    assert sum(v.carried for v in players.values()) == 35, "late correction debited twice"
     print("PASS partial withdrawals granted only seven more items")
     previous = [v.carried for v in players.values()]
     players[1].edit(7)
@@ -187,6 +197,9 @@ def run():
         [v.carried for v in players.values()],
     )
     print("PASS host vs three guests making two withdrawals before the first receipt")
+    # All guests receive every host snapshot. Do not repurpose the same
+    # fixture inventory for construction while a crate reply is in flight.
+    wait(lambda: all(v.receiptCount() == 12 for i, v in players.items() if i != 1))
     # Both nearest helpers lack the part. Only the fourth seat can supply it.
     for i, n in ((2, 0), (3, 0), (4, 7), (1, 10)):
         players[i].construct(n)

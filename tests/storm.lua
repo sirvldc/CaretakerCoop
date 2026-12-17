@@ -47,3 +47,46 @@ send(6,4030)
 send(7,4040)
 send(8,4050)
 assert(#remote.id54.buf==1 and remote.id54.buf[1].z==4050)
+
+-- Measured missing-pose intervals during the live 0.4.8 checkpoint bursts.
+for _,delay in ipairs({1.651,2.210,3.136,2.818,3.738,4.433}) do
+    local a,b=pose(0,0),pose(350,delay)
+    b.x=a.x+584.75
+    assert(delay<boat.ownerGrace)
+    boat.limitFollow(a,b,delay,{b})
+    assert(math.abs(b.x-a.x)<44 and b.z<=11.21)
+end
+local a,b=pose(0,0),pose(18000,1)
+boat.limitFollow(a,b,.01,{a,a,b})
+assert(b.z<=7,"one bad sample must not authorize long-distance travel")
+
+-- A real Steam run caught up by 59.4 cm on a 22 ms frame with the
+-- engine idle. Limit that extra motion without slowing a sailing boat.
+for _,speed in ipairs({0,850,1950}) do
+    local deck=pose(0,0)
+    for i=1,70 do
+        local nextPose=pose(0,.022*i)
+        local target=100+673+speed*nextPose.st
+        nextPose.x=target
+        boat.limitFollow(deck,nextPose,.022,{nextPose},{X=speed,Y=0})
+        assert(nextPose.x-deck.x<=speed*.022+13.751)
+        if i==70 then assert(math.abs(target-nextPose.x)<.01) end
+        deck=nextPose
+    end
+end
+
+local bridge=require("bridge")
+local batch={"2|joined|0"}
+for n=1,130 do
+    batch[#batch+1]="2|pos|"..n.."|10|20|30|4||9|T"
+    batch[#batch+1]="1|boat|"..n.."|id54|1|1|1|0|0|0|0|0|0|0|0|1|22|1|0|0|"
+    if n==12 or n==55 then batch[#batch+1]="2|boxd|"..n.."|crate|metal" end
+end
+batch[#batch+1]="2|left|0"
+batch[#batch+1]="2|joined|0"
+batch[#batch+1]="2|pos|1|100|100|20|1||1|"
+local after=bridge.recentMotion(batch)
+assert(#after==26 and after[1]=="2|joined|0")
+assert(after[2]=="2|boxd|12|crate|metal" and after[3]=="2|boxd|55|crate|metal")
+assert(after[23]:match("^1|boat|130|") and after[24]=="2|left|0")
+assert(after[26]==batch[#batch])

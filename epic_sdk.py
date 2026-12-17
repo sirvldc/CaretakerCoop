@@ -277,7 +277,7 @@ class Radio:
     def initialize(self):
         checked(
             self.sdk.Initialize(
-                ref(Init(5, None, None, None, b"CaretakerCoop", b"0.4.8"))
+                ref(Init(5, None, None, None, b"CaretakerCoop", b"0.4.9"))
             ),
             "initialize",
         )

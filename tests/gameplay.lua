@@ -30,6 +30,7 @@ local fab=named("Fabricator",{CurrentInventories=list,CurrentVaults=list,
     RemoveAllFromQueue=function()jobs=0 end})
 local persistent=named("Save",{PersistentUniqueId=22})
 local owner=named("Crate",{
+    GetClass=function() return named("BP_Inventory_Crate") end,
     GetComponentByClass=function(_,cls)
         if cls:find("InventoryComponent") then return inv end
         if cls:find("FabricatorComponent") then return fab end
@@ -312,6 +313,11 @@ local power=require("power")
 power.init(net,nothing,player,os.clock,props,nothing,false,nothing)
 assert(power.handle({"mstate","5","i22","2"}) and state==2)
 assert(power.handle({"mstates","6","i22=3"}) and state==3)
+local originalClass=owner.GetClass
+owner.GetClass=function() return named("BP_Equipment_Headlight_C") end
+assert(power.handle({"mstate","7","i22","0"}) and state==3)
+assert(power.handle({"mstates","8","i22=1"}) and state==3)
+owner.GetClass=originalClass
 local build=require("build")
 build.init(net,nothing,os.clock,props,nothing,player)
 assert(build.handle({"givemat","7","blueprint","/Game/I.I=3"}) and counts==4)

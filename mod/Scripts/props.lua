@@ -65,6 +65,9 @@ local function noteEarly(id, field, value)
     if field=="pose" then
         e.rest,e.release,e.weld=nil,nil,nil
         e.sender=net.sender
+    elseif field=="weld" then
+        e.weldSender=net.sender
+        e.t=now()
     end
     e[field] = value
 end
@@ -1428,17 +1431,29 @@ end
 
 -- The placement turns physics on; a copy fastened query-only (fastenWithoutWeld)
 -- then falls through the boat at once, so it is caught in the same frame.
-local function catchFallingBoxes()
-    for _, e in ipairs(boxes) do
-        pcall(function()
-            local root = e.root
-            if not alive.of(root) or root:GetCollisionEnabled() ~= 1 or not root:IsSimulatingPhysics(FName("None")) then return end
-            local b = boatAt(root:K2_GetComponentLocation())
-            local hull = b and hullOf(b)
-            if hull then fastenWithoutWeld(root, hull) else root:SetCollisionEnabled(3) end
-            log("låda %s fick fysik utan kollision (flyttad med F), %s", e.actor:GetFName():ToString(), hull and "fäst vid båten igen" or "kollision på")
-        end)
+function M.catchBox(e,t)
+    local root=e.root
+    if not alive.of(root) or (e.retry or 0)>t then return end
+    if root:GetCollisionEnabled()~=1 or not root:IsSimulatingPhysics(FName("None")) then
+        e.attempts=nil
+        return
     end
+    -- A query-only component can report simulation through its parent.
+    -- Never detach or reattach an already mounted box, a backpack, or a
+    -- prop being manipulated by either player.
+    if alive.of(root:GetAttachParent()) or boxBusy(root) then return end
+    e.attempts=(e.attempts or 0)+1
+    e.retry=t+math.min(4,.5*2^math.min(3,e.attempts-1))
+    local b=boatAt(root:K2_GetComponentLocation())
+    local hull=b and hullOf(b)
+    if hull then fastenWithoutWeld(root,hull) else root:SetCollisionEnabled(3) end
+    if e.attempts==1 then
+        log("cargo: detached box %s, restoring %s",e.actor:GetFName():ToString(),hull and "deck attachment" or "collision")
+    end
+end
+local function catchFallingBoxes()
+    local t=now()
+    for _,e in ipairs(boxes) do pcall(M.catchBox,e,t) end
 end
 
 -- A loose piece left frozen inside the boat (no physics, collision on, fastened to
@@ -2215,6 +2230,34 @@ function M.restoreBall(id,e)
     log("memory: requested missing %s %s",name,id)
 end
 
+-- At a streamed dock some unsaved pallets have no actor on the guest.
+-- Only recreate a host-confirmed deck weld after matching by the original
+-- location has failed. A bare pickup or removal cannot create a pallet.
+function M.restorePallet(id,e)
+    if M.isHost or e.sender~=1 or e.weldSender~=1 or e.requested or not e.pose or not e.weld
+        or not id:match("^uh%d+$") or M.removed(id) or M.alreadyLinked(id) then return end
+    local name=(e.ident[12] or ""):match("^@BP_DynamicMeshActor_C@(DA_Prop_PlasticPalletB?)$")
+    local w=e.weld
+    if not name or w[3]~=id or w[5]~="VehicleMesh" or not w[4]:match("^%-?%d+$") then return end
+    local key="id"..w[4]
+    local boat=require("boat").find(key)
+    if not alive.of(boat) then return end
+    local x,y,z=tonumber(w[6]),tonumber(w[7]),tonumber(w[8])
+    if not x or not y or not z or x*x+y*y+z*z>6000^2 then return end
+    local l=StaticFindObject(KML):TransformLocation(boat:GetTransform(),{X=x,Y=y,Z=z})
+    -- The level may have supplied the already-welded item under another ID.
+    for _,a in ipairs(FindAllOf("BP_DynamicMeshActor_C") or {}) do
+        if alive.of(a) then
+            local p=a:K2_GetActorLocation()
+            if (l.X-p.X)^2+(l.Y-p.Y)^2+(l.Z-p.Z)^2<40^2 and movingName(a)==name then return end
+        end
+    end
+    e.requested=true
+    local path="/Game/Data/Assets/Loot/New/TrashTrash/"..name.."."..name
+    require("drops").handle({"drop","0",id,path,l.X,l.Y,l.Z,w[9],w[10],w[11],1,"f",key,x,y,z})
+    log("cargo: requested welded pallet %s",id)
+end
+
 function M.retryMoves()
     local t=now()
     for id,entry in pairs(identLeft) do
@@ -2226,7 +2269,7 @@ function M.retryMoves()
             local m=e.ident
             e.retry=t+2
             if resolveIdent(id,findById(id),m[12],m[13],m[14],m[15],true) then M.claimed(id)
-            else M.restoreBall(id,e) end
+            else M.restoreBall(id,e) M.restorePallet(id,e) end
             return
         end
     end

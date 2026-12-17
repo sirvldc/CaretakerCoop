@@ -62,6 +62,7 @@ local function dispatch(id,m)
     if m[1]=="left" then
         world.props.depart(id)
         world.boat.releaseSlot(id)
+        world.power.depart(id)
         world.boxes.releaseSlot(id)
         world.build.releaseSlot(id)
     end

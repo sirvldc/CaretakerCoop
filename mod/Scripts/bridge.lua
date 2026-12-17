@@ -49,6 +49,41 @@ function M.flush()
 end
 local pending={}
 local index=1
+-- A world load can leave tens of seconds of old movement in one file.
+-- Keep enough history for interpolation without replaying every old pose.
+-- Never compact inventory, effects, control changes or other transactions.
+function M.recentMotion(batch)
+    if #batch<64 then return batch end
+    local poses,boats,skip={},{},{}
+    for i=#batch,1,-1 do
+        local s=batch[i]
+        local seat,kind=s:match("^([1234])|(%w+)|")
+        if kind=="pos" then
+            poses[seat]=(poses[seat] or 0)+1
+            if poses[seat]>6 then skip[i]=true end
+        elseif kind=="boat" then
+            local key=s:match("^%d|boat|%d+|([^|]+)|")
+            -- The final seven fields contain anchor/driver, timestamp,
+            -- throttle, steering, mooring and module state.
+            local anchor,driver,held,modules=s:match("|([01])|([01])|[^|]*|[^|]*|[^|]*|([01])|([^|]*)$")
+            if key and driver then
+                local owner=seat..anchor..driver..held..modules
+                local row=boats[key]
+                if not row or row.owner~=owner then
+                    row={owner=owner,n=0}
+                    boats[key]=row
+                end
+                row.n=row.n+1
+                if row.n>14 then skip[i]=true end
+            end
+        elseif kind=="joined" or kind=="left" or kind=="bctl" then
+            poses,boats={},{}
+        end
+    end
+    local keep={}
+    for i,s in ipairs(batch) do if not skip[i] then keep[#keep+1]=s end end
+    return keep
+end
 function M.read(handle,log)
     if index>#pending then
         local file=io.open(path.."in.msg","rb")
@@ -58,6 +93,7 @@ function M.read(handle,log)
         if not os.remove(path.."in.msg") then return end
         pending,index={},1
         for line in data:gmatch("[^\r\n]+") do pending[#pending+1]=line end
+        pending=M.recentMotion(pending)
     end
     local start=os.clock()
     while index<=#pending do

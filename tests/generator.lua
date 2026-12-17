@@ -1,4 +1,4 @@
-local function scenario(host,fixed)
+local function scenario(host,fixed,dock)
     package.loaded.generator=nil
     local g=require("generator")
     local t,sent=0,{}
@@ -7,12 +7,20 @@ local function scenario(host,fixed)
     local sockets={}
     local function socket(n,cls)
         local k="i-"..n.."#VoyageModuleSocketView"
+        if dock=="barge" and n==2 then
+            k="p/Game/Maps/Boats/TestBoat_LevelInstance_#.TestBoat:PersistentLevel."..
+                "BP_Boat_Barge_C14LevelInstanceBP_AttachmentVirtualSocketActor_C_0#VoyageModuleSocketView"
+        elseif dock then
+            local name=n==1 and "BP_Module_Rotator_Solar_Panel_Level2_New_C" or "BP_Module_VirtualSockets_C"
+            k="p/Game/Maps/VoyageWorld2/_Generated_/ABC.VoyageWorld2:PersistentLevel."..name..
+                "_UAID_012345_ABC_"..n.."#VoyageModuleSocketView"..(n==1 and "" or "Input")
+        end
         local s={k=k}
         function s:IsValid() return not self.unloaded end
         function s:GetAddress() return n end
         function s:GetOwner() return self end
         function s:GetClass() return {GetFName=function() return {ToString=function() return cls end} end} end
-        function s:GetFName() return {ToString=function() return "VoyageModuleSocketView" end} end
+        function s:GetFName() return {ToString=function() return k:match("#([^#]+)$") end} end
         function s:K2_GetComponentsByClass() return {self} end
         function s:GetConnectedSocket() return self.other end
         function s:IsSocketConnectedOrHasCable() return self.other~=nil end
@@ -23,7 +31,7 @@ local function scenario(host,fixed)
         sockets[k]=s
         return s
     end
-    local a=socket(1,"BP_Module_WindTurbine_Small_C")
+    local a=socket(1,dock and "BP_Module_Rotator_Solar_Panel_Level2_New_C" or "BP_Module_WindTurbine_Small_C")
     local b=socket(2,"BP_Cable_Extender_Socket_Electric_C")
     local c=socket(3,"BP_Cable_Extender_Socket_Electric_C")
     local lib={GetCableFromSocket=function(_,s) return s.lead end}
@@ -93,3 +101,7 @@ scenario(true)
 scenario(false)
 scenario(true,true)
 scenario(false,true)
+scenario(true,true,true)
+scenario(false,false,true)
+scenario(true,true,"barge")
+scenario(false,false,"barge")

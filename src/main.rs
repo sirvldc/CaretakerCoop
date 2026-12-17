@@ -136,7 +136,47 @@ fn snapshot(path: &Path) -> Result<Vec<u8>> {
     }
     Ok(buf)
 }
+// Keep each encrypted background chunk inside one EOS payload. Rejoining
+// players still get their initial world immediately. A tick never repays
+// missed slots in a burst, even if the host was suspended.
+const SAVE_SLICE: usize = 1080;
+const SAVE_INTERVAL: Duration = Duration::from_millis(21);
+
+struct Transfer {
+    bytes: Arc<Vec<u8>>,
+    offset: usize,
+    due: Instant,
+}
+impl Transfer {
+    fn new(bytes: Arc<Vec<u8>>, now: Instant) -> Self {
+        Self { bytes, offset: 0, due: now }
+    }
+
+    fn next(slot: &mut Option<Self>, latest: &Arc<Vec<u8>>, now: Instant) -> Option<Vec<u8>> {
+        let t = slot.as_mut()?;
+        if now < t.due {
+            return None;
+        }
+        t.due = now + SAVE_INTERVAL;
+        if t.offset < t.bytes.len() {
+            let end = (t.offset + SAVE_SLICE).min(t.bytes.len());
+            let mut packet = Vec::with_capacity(end - t.offset + 1);
+            packet.push(2);
+            packet.extend_from_slice(&t.bytes[t.offset..end]);
+            t.offset = end;
+            return Some(packet);
+        }
+        // Finish the old hash before starting a newer autosave. Replacing
+        // bytes mid-stream would concatenate the two saves on the guest.
+        let mut digest = vec![3];
+        digest.extend_from_slice(&Sha256::digest(t.bytes.as_slice()));
+        *slot = (!Arc::ptr_eq(&t.bytes, latest)).then(|| Self::new(latest.clone(), t.due));
+        Some(digest)
+    }
+}
+
 struct Peer {
+    transfer: Option<Transfer>,
     token: u64,
     tx: Tx,
     ip: std::net::IpAddr,
@@ -152,7 +192,7 @@ struct Hub {
     links: [resume::Stream; 5],
     pending: String,
     seed: Vec<u8>,
-    checkpoint: Vec<u8>,
+    checkpoint: Arc<Vec<u8>>,
     incoming: Vec<u8>,
     loaded: bool,
     succession: succession::State,
@@ -193,7 +233,7 @@ impl Hub {
         }
     }
     fn share(&mut self, id: u8) {
-        let data = if self.checkpoint.is_empty() {
+        let data: &[u8] = if self.checkpoint.is_empty() {
             &self.seed
         } else {
             &self.checkpoint
@@ -203,6 +243,29 @@ impl Hub {
             self.queue(1, id, packet)
         }
     }
+    fn publish(&mut self, bytes: Vec<u8>) {
+        if self.checkpoint.as_slice() == bytes.as_slice() {
+            return;
+        }
+        self.checkpoint = Arc::new(bytes);
+        for (&id, peer) in &mut self.peers {
+            if self.links[id as usize].connected && peer.transfer.is_none() {
+                peer.transfer = Some(Transfer::new(self.checkpoint.clone(), Instant::now()));
+            }
+        }
+    }
+
+    fn stream_checkpoints(&mut self) {
+        let now = Instant::now();
+        for id in 2..=4 {
+            if let Some(peer) = self.peers.get_mut(&id) {
+                if let Some(packet) = Transfer::next(&mut peer.transfer, &self.checkpoint, now) {
+                    self.queue(1, id, packet);
+                }
+            }
+        }
+    }
+
     fn event(&mut self, event: Event) -> Result<()> {
         let (id, token, buf) = match event {
             #[cfg(windows)]
@@ -221,6 +284,7 @@ impl Hub {
                 self.peers.insert(
                     id,
                     Peer {
+                        transfer: None,
                         token,
                         tx,
                         ip,
@@ -457,7 +521,7 @@ fn main() -> Result<()> {
         links: Default::default(),
         pending: String::new(),
         seed,
-        checkpoint: current,
+        checkpoint: Arc::new(current),
         incoming: vec![],
         loaded: me == 1,
         succession,
@@ -476,6 +540,9 @@ fn main() -> Result<()> {
             hub.event(event)?
         }
         hub.exchange()?;
+        if me == 1 {
+            hub.stream_checkpoints();
+        }
         if last.elapsed() >= Duration::from_secs(1) {
             hub.queue(me, 0, vec![]);
             let links: Vec<_> = (1..=4)
@@ -491,10 +558,9 @@ fn main() -> Result<()> {
                         && t.elapsed().unwrap_or_default() >= Duration::from_secs(2)
                     {
                         if let Ok(bytes) = snapshot(&file) {
-                            hub.checkpoint = bytes;
+                            hub.publish(bytes);
                             observed = Some(t);
-                            hub.share(0);
-                            println!("Published checkpoint")
+                            println!("Checkpoint scheduled")
                         }
                     }
                 }
@@ -591,6 +657,35 @@ mod tests {
     fn pose() {
         assert!(valid("pos|12|123.3|-23|1|90"))
     }
+    #[test]
+    fn background_save_is_paced_and_never_blends_snapshots() {
+        let now = Instant::now();
+        let first = Arc::new(vec![5; SAVE_SLICE * 2 + 17]);
+        let latest = Arc::new(vec![7; 193]);
+        let mut pending = Some(Transfer::new(first.clone(), now));
+        let one = Transfer::next(&mut pending, &first, now).unwrap();
+        assert_eq!(one.len(), SAVE_SLICE + 1);
+        assert!(Transfer::next(&mut pending, &first, now).is_none());
+        let mut cursor = now + Duration::from_secs(2);
+        let mut received = one[1..].to_vec();
+        for expected in [first, latest.clone()] {
+            loop {
+                let packet = Transfer::next(&mut pending, &latest, cursor).unwrap();
+                assert!(Transfer::next(&mut pending, &latest, cursor).is_none());
+                cursor += SAVE_INTERVAL;
+                if packet[0] == 3 {
+                    assert_eq!(received, *expected);
+                    assert_eq!(&packet[1..], &Sha256::digest(&received)[..]);
+                    received.clear();
+                    break;
+                }
+                assert_eq!(packet[0], 2);
+                received.extend_from_slice(&packet[1..]);
+            }
+        }
+        assert!(pending.is_none());
+    }
+
     #[test]
     fn chunk_boundary() {
         let bytes = vec![5; 120001];

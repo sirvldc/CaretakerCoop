@@ -24,6 +24,20 @@ Place the distribution's `ue.zip` next to `launcher.py` for offline loader tests
 
 The ordinary build is for developers. See [EPIC.md](EPIC.md) for the distribution build and opt-in online commands.
 
+## Checkpoint stalls and electrical links in 0.4.9
+
+The 0.4.8 session showed repeated motion gaps during autosaves. A guest released its hull after one second and a later frame moved the boat 5.85 metres. The new sender schedules background checkpoint chunks separately from the initial world transfer. The receiver waits for a verified complete save. The boat keeps a limited pose during short gaps. Explicit departures still release the seat.
+
+- Run `python tests/epic_local.py target/release/caretaker-coop.exe --timing --checkpoint-timing`. The test limits one simulated downstream to 96 kB/s, sends a synthetic 385,383-byte checkpoint and measures ping during the copy. A local comparison of the released 0.4.8 bridge and the revised sender gave worst round trips of 4,047 ms and 63 ms respectively. The regression rejects stalls of 500 ms or more. This measures queueing in a controlled simulation. Internet and Epic routing add their own delay.
+- The ordinary `--timing` run checks a larger 1,226,023-byte checkpoint. Both tests verify matching bytes on three guests, reconnect, stale packet rejection and promotion. Rust tests also cover an autosave superseding an unfinished transfer.
+- The Lua regression tests cover a 5.85 metre return after a gap, driver takeover, stale pose batches with inventory events, headlamp direction and attachment loss, missing mooring lines, held leads and removal of a fallback connection when either endpoint changes.
+
+- Replays of the observed dock solar panel, virtual input and barge attachment cover both host and guest roles. Additional cases switch a wire from backpack to pistol, reverse its ends, and connect it to the player. A model test sends 20 pose changes for one dismantler and expects one mesh until the item changes socket. A missing plastic pallet can be recovered only after a matching attachment message for the boat.
+
+Two disposable Steam guest runs used the same copied dock checkpoint with a scripted LAN host. The fixture sent 32 seconds of wave motion (110 cm heave, 6 degrees pitch, 10 degrees roll), four isolated spikes, a 4.43 second interruption and a 585 cm offset on return. The largest logged step fell from 59.40 cm in the first candidate to 12.50 cm with speed-aware correction. Both runs created the remote spotlight, a hand-held lead at the dock solar panel and a mooring span. Neither logged loss of hull ownership, death or a script error. Seven original save and Steam Cloud file hashes still matched after restoring the installed scripts. These checks do not measure perceived brightness, validate a second human player's view, or reproduce a hardware GPU crash.
+
+The 0.4.8 session ended with a Direct3D 12 GPU crash. Its cause is unknown. A separate log pattern showed 571 attempts to reattach one storage box. A Lua test repeats those checks on attached and detached boxes. A stopped-channel test also verifies that a stale Steam restart skips world loading until the launcher prepares the channel again.
+
 ## Storms, backup reloads and electrical links in 0.4.8 on 2026-12-17
 
 Steam build 27464364, UE 5.8.2. These checks used one real Steam game at a time with a scripted peer on this PC. Temporary probes ran on disposable copies with separate profiles. The probes and save files are excluded from the release.

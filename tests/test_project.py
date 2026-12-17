@@ -213,6 +213,28 @@ class Gameplay(unittest.TestCase):
             function RegisterBeginPlayPostHook() end
         """)
 
+    def test_stopped_bridge_blocks_automatic_restart(self):
+        self.lua.execute("""
+            local cmd="-ccProfile=crew_test_2 -ccRole=guest"
+            local u=package.loaded.UEHelpers
+            u.GetKismetSystemLibrary=function()
+                return {GetCommandLine=function()
+                    return {ToString=function() return cmd end}
+                end}
+            end
+            local stopped,closed,ticks=true,false,0
+            io.open=function(path,mode)
+                assert(path=="ue4ss/Mods/CaretakerCoop/io/crew_test_2/stop" and mode=="rb")
+                if stopped then return {close=function() closed=true end} end
+            end
+            LoopInGameThreadWithDelay=function()ticks=ticks+1 end
+            dofile(scripts.."/main.lua")
+            assert(closed and ticks==0)
+            stopped=false
+            dofile(scripts.."/main.lua")
+            assert(ticks==2)
+        """)
+
     def test_all_modules_compile(self):
         events = set((ROOT / "events.txt").read_text().split())
         for path in (ROOT / "mod/Scripts").glob("*.lua"):

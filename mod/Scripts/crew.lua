@@ -127,6 +127,8 @@ function M.receive(id,m)
         local stamp=tonumber(m[8])
         local flags=m[9] or ""
         local pitch=tonumber(m[10]) or 0
+        local turn=tonumber(m[11]) or 0
+        p.lookYaw=(turn==turn and math.abs(turn)<=180) and turn or 0
         p.aim=flags:find("T",1,true) and pitch==pitch and math.abs(pitch)<=90 and pitch or nil
         q.water=flags:find("W",1,true)~=nil
         q.ladder=flags:find("L",1,true)~=nil
@@ -198,6 +200,8 @@ function M.light(p,loc,yaw)
             Scale3D={X=1,Y=1,Z=1}},false)
         if not valid(c) then return end
         p.beam=c
+        p.lit=false
+        c:SetHiddenInGame(false,false)
         c:SetCastShadows(false)
         c:SetAttenuationRadius(2400)
         c:SetInnerConeAngle(13)
@@ -206,7 +210,7 @@ function M.light(p,loc,yaw)
     end
     local angle=math.rad(yaw)
     local origin={X=loc.X+25*math.cos(angle),Y=loc.Y+25*math.sin(angle),Z=loc.Z+65}
-    c:K2_SetWorldLocationAndRotation(origin,Rot(p.aim,yaw,0),false,{},true)
+    c:K2_SetWorldLocationAndRotation(origin,Rot(p.aim,yaw+(p.lookYaw or 0),0),false,{},true)
     if not p.lit then
         c:SetVisibility(true,false)
         p.lit=true
@@ -301,13 +305,14 @@ local function send()
     if M.paused then
         M.followPaused()
         local s=lastPoseSent
-        if s then net.send("pos",s[1],s[2],s[3],s[4],s[5],string.format("%.3f",t),s[6].."P",s[7]) end
+        if s then net.send("pos",s[1],s[2],s[3],s[4],s[5],string.format("%.3f",t),s[6].."P",s[7],s[8]) end
         return
     end
     if not valid(a) then return end
     if a:IsA(StaticFindObject("/Script/Engine.Character")) then body=a end
     if not valid(body) then body=a end
     local loc,r=body:K2_GetActorLocation(),body:K2_GetActorRotation()
+    local facing=r.Yaw
     local flags=""
     pcall(function()
         local ai=body.Mesh:GetAnimInstance()
@@ -336,13 +341,19 @@ local function send()
     if ok and key then deck,loc,r=key,rel,{Yaw=rot} end
     local s={string.format("%.1f",loc.X),string.format("%.1f",loc.Y),string.format("%.1f",loc.Z),string.format("%.2f",r.Yaw),deck,flags}
     if gear.light then
-        local ok,pitch=pcall(function() return RotP(controller:GetControlRotation()) end)
+        local ok,pitch,turn=pcall(function()
+            local view=controller:GetControlRotation()
+            return RotP(view),(view.Yaw-facing+180)%360-180
+        end)
+        -- The receiving pawn uses deck-relative yaw. Send the look offset
+        -- so the peer can aim independently of the character and the hull.
+        s[8]=math.floor(ok and turn or 0)
         s[6]=flags.."T"
         s[7]=math.floor(math.max(-90,math.min(90,((ok and pitch or 0)+180)%360-180)))
     end
     passenger=deck~="" and a:GetAddress()==body:GetAddress() and body:GetAddress() or nil
     lastPoseSent=s
-    net.send("pos",s[1],s[2],s[3],s[4],s[5],string.format("%.3f",t),s[6],s[7])
+    net.send("pos",s[1],s[2],s[3],s[4],s[5],string.format("%.3f",t),s[6],s[7],s[8])
     if body:IsA(StaticFindObject("/Script/Engine.Character")) then anim.send(body,os.clock()) end
 end
 local lastStats,serial,lastPose=-100,0,-100

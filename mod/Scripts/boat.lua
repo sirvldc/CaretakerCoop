@@ -836,17 +836,43 @@ end
 
 -- Keep the playback limit independent of local wave forces. A drifting
 -- hull needs a correction, but must never erase the preceding network pose.
-function M.limitPose(prev,p,dt)
+function M.limitPose(prev,p,dt,velocity)
     dt=math.max(.001,math.min(.05,dt))
     local dx,dy=p.x-prev.x,p.y-prev.y
     local horizontal=math.sqrt(dx*dx+dy*dy)
-    local f=math.min(1,2700*dt/math.max(.001,horizontal))
+    -- Let the deck travel at the owner's measured speed, but budget
+    -- extra movement for closing a gap separately. A slow or tied boat
+    -- shouldn't sprint at full sailing speed on the first frame back.
+    local distance=2700*dt
+    if velocity then
+        local speed=math.sqrt(velocity.X^2+velocity.Y^2)
+        distance=math.min(distance,speed*dt+math.min(15,625*dt))
+    end
+    local f=math.min(1,distance/math.max(.001,horizontal))
     local function limit(d,rate) return math.max(-rate*dt,math.min(rate*dt,d)) end
     p.x,p.y=prev.x+dx*f,prev.y+dy*f
     p.z=prev.z+limit(p.z-prev.z,700)
     for _,axis in ipairs({"yaw","pitch","roll"}) do
         p[axis]=prev[axis]+limit(wrap(p[axis]-prev[axis]),axis=="yaw" and 75 or 45)
     end
+end
+-- A backup transfer used to retire the hull after 1 s. The next frame
+-- then skipped the limiter entirely. A real leave still releases the
+-- seat immediately. During a stall rawSample stops prediction after 0.1 s.
+M.ownerGrace=6
+function M.limitFollow(was,p,dt,buf,velocity)
+    if not was or not dt or dt<0 or dt>M.ownerGrace then return end
+    local delta=(p.x-was.x)^2+(p.y-was.y)^2+(p.z-was.z)^2
+    if delta>=10000^2 and #buf>=3 then
+        local close=true
+        for i=#buf-2,#buf do
+            local q=buf[i]
+            if (q.x-p.x)^2+(q.y-p.y)^2+(q.z-p.z)^2>600^2 then close=false end
+        end
+        if close then return end
+    end
+    -- A paused game gets one frame of motion, never the whole gap.
+    M.limitPose(was,p,dt>.075 and .016 or dt,velocity)
 end
 local placedAt = {}         -- key -> last time the mod put the boat itself (follow or hold)
 
@@ -906,13 +932,7 @@ local function follow(key, actor, s)
                 if M.onJump then pcall(M.onJump) end
             end
         end
-        if was and previousFrame and t-previousFrame<1 then
-            local delta=(p.x-was.x)^2+(p.y-was.y)^2+(p.z-was.z)^2
-            -- Only permit long-distance travel after several consistent samples.
-            if delta<10000^2 or #buf<3 then
-                M.limitPose(was,p,t-previousFrame)
-            end
-        end
+        M.limitFollow(was,p,previousFrame and t-previousFrame,buf,s.v)
         local hull = body(actor)
         if M.measure then pcall(measureDrift, key, hull or actor.RootComponent, p) end
         local loc, rot = { X = p.x, Y = p.y, Z = p.z }, Rot(p.pitch, p.yaw, p.roll)
@@ -1643,7 +1663,7 @@ local tickMyKey
 local function followAll()
     for key, s in pairs(remote) do
         local actor = boats[key]
-        if key ~= tickMyKey and M.peerControls(key) and now() - s.t <= 1.0 and actor and actor:IsValid() then
+        if key ~= tickMyKey and M.peerControls(key) and now() - s.t <= M.ownerGrace and actor and actor:IsValid() then
             do
                 local ok, err = pcall(follow, key, actor, s)
                 if not ok then log("båt-följ-fel: %s", tostring(err)) remote[key] = nil end
@@ -2152,7 +2172,7 @@ local driveLogAt = 0
 
 function M.tick()
     for key, since in pairs(M.lastOwnerUpdate) do
-        if now()-since > 2 then M.releaseBoat(key) end
+        if now()-since > M.ownerGrace then M.releaseBoat(key) end
     end
     scan()
     pcall(orderTicks)
@@ -2167,7 +2187,7 @@ function M.tick()
     -- steps straight out again.
     if myKey and peerAuthority[myKey] ~= false then
         local r = remote[myKey]
-        if r and r.driving and now() - r.t < 1.0 then
+        if r and r.driving and now() - r.t < 2 then
             local ok = pcall(function() myBoat:OnExitVehicle() end)
             log("båt %s: den andra kör redan, kliver ur (%s)", myKey, ok and "ok" or "fel")
             myKey, myBoat = nil, nil
@@ -2215,6 +2235,7 @@ function M.tick()
                 end
                 setOwnMovement(key, actor, true)
                 peerAuthority[key] = false
+                lastPlaced[key],placedAt[key]=nil,nil
                 M.ownerSlot[key], M.lastOwnerUpdate[key] = nil,nil
                 if usable(key, actor) then pcall(updateHold, key, actor, true) end
                 sendState(key, actor, true)
@@ -2225,7 +2246,7 @@ function M.tick()
                     if not okH then log("båt-förtöjningsfel: %s", tostring(errH)) end
                 end
                 sendState(key, actor, false)
-            elseif remote[key] and now() - remote[key].t > 1.0 then
+            elseif remote[key] and now() - remote[key].t > M.ownerGrace then
                 log("båt %s: inga uppdateringar, släpper", key)
                 remote[key] = nil
             end
@@ -2242,12 +2263,13 @@ function M.claim(why)
     for key, actor in pairs(boats) do
         if key:sub(1, 2) == "id" and actor:IsValid() and M.peerControls(key) then
             local r = remote[key]
-            if r and r.driving and now() - r.t < 1.0 then
+            if r and r.driving and now() - r.t < 2 then
                 log("båt %s: %s, den andra kör, tar inte över", key, why)
             elseif math.abs(control(actor, "GetThrottleActual")) > CLAIM_THROTTLE then
                 log("båt %s: %s, gas %.3f kvar här, tar inte över", key, why, control(actor, "GetThrottleActual"))
             else
                 peerAuthority[key] = false
+                lastPlaced[key],placedAt[key]=nil,nil
                 M.ownerSlot[key], M.lastOwnerUpdate[key] = nil,nil
                 -- Moored a moment ago (the line list is from before this change): hold it
                 -- here at once, hull physics staying off. Turned on and off again a second
@@ -2298,7 +2320,9 @@ function M.acceptOwner(key, driving, claim)
     end
     if owner ~= slot then
         if not driving and not claim and (owner or slot~=1 or peerAuthority[key]==false) then return false end
-        if owner and r and r.driving and t-r.t<1 then return false end
+        -- A new authenticated driver can still take over after two
+        -- seconds. Holding the last safe deck is a visual grace period.
+        if owner and r and r.driving and t-r.t<2 then return false end
         remote[key],clockOffset[key]=nil,nil
     end
     M.ownerSlot[key],M.lastOwnerUpdate[key]=slot,t

@@ -169,3 +169,44 @@ assert(not props.recoverFloor("301",root),"deck cargo was released")
 root.parent,cargo.collision=nil,false
 assert(props.recoverFloor("301",root))
 assert(cargo.collision and root.collision==3 and root.sim and root.awake)
+
+local calls=0
+local oldFind,oldStatic,oldAll=require("boat").find,StaticFindObject,FindAllOf
+local oldDrop=require("drops").handle
+require("boat").find=function(key) assert(key=="id54") return barge end
+barge.GetTransform=function() return 1 end
+function StaticFindObject() return {TransformLocation=function(_,_,l) return l end} end
+function FindAllOf() return {} end
+require("drops").handle=function(m)
+    assert(m[3]=="uh7" and m[4]:match("/TrashTrash/DA_Prop_PlasticPallet%.DA_Prop_PlasticPallet$"))
+    assert(m[13]=="id54" and m[14]==25)
+    calls=calls+1
+end
+props.isHost=false
+local lost={sender=1,pose={},ident={[12]=tag}}
+props.restorePallet("uh7",lost)
+lost.weld={"weld","2","uh7","54","VehicleMesh","25","50","80","0","0","0"}
+lost.weldSender=3
+props.restorePallet("uh7",lost)
+assert(calls==0)
+lost.weldSender=1
+props.restorePallet("uh7",lost)
+props.restorePallet("uh7",lost)
+assert(calls==1,"one copy per confirmed weld")
+require("boat").find,StaticFindObject,FindAllOf=oldFind,oldStatic,oldAll
+require("drops").handle=oldDrop
+
+-- The 0.4.8 log showed 571 repeated repair attempts on one box.
+local box={actor=cargo,root=root}
+root.GetAddress=function()return 6501 end
+root.GetCollisionEnabled=function()return 1 end
+root.IsSimulatingPhysics=function()return true end
+root.parent=hull
+for i=1,571 do props.catchBox(box,i/90) end
+assert(not box.attempts,"already attached box was fastened again")
+root.parent=nil
+root.K2_GetComponentLocation=function()return {X=0,Y=0,Z=0} end
+local repairs=0
+root.SetCollisionEnabled=function()repairs=repairs+1 end
+for i=1,571 do props.catchBox(box,7+i/90) end
+assert(repairs>=1 and repairs<=4,"unresponsive physics must back off")

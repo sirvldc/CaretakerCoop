@@ -39,7 +39,7 @@ def parse(text):
 
 @dataclass
 class Stream:
-    conn: socket.socket
+    conn: socket.socket | None
     nonce: int
     tx: int = 0
     rx: int = 0
@@ -47,6 +47,7 @@ class Stream:
     output: bytearray = field(default_factory=bytearray)
     last: float = field(default_factory=time.monotonic)
     closing: bool = False
+    open_at: float = 0
 
 
 class Pipe:
@@ -74,7 +75,8 @@ class Pipe:
     def drop(self, peer, notify=True):
         s = self.links.pop(peer, None)
         if s:
-            s.conn.close()
+            if s.conn is not None:
+                s.conn.close()
             self.old.append((peer, s.nonce))
             if notify:
                 self.radio.send(peer, HEADER.pack(b"X", s.nonce, s.tx))
@@ -93,6 +95,11 @@ class Pipe:
                 return
             if s:
                 self.drop(peer, False)
+                # The guest can reopen before the host's old local TCP
+                # reader has delivered Closed. Buffer only this new stream's
+                # handshake while Rust retires the previous seat.
+                self.links[peer] = Stream(None, nonce, open_at=time.monotonic() + 0.075)
+                return
             if len(self.links) >= 3:
                 return
             try:
@@ -134,6 +141,15 @@ class Pipe:
                 self.drop(peer)
                 continue
             try:
+                if s.conn is None:
+                    if s.closing:
+                        self.drop(peer, False)
+                        continue
+                    if time.monotonic() < s.open_at:
+                        continue
+                    s.conn = socket.create_connection(self.local, timeout=0.15)
+                    s.conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    s.conn.setblocking(False)
                 if s.output:
                     written = s.conn.send(s.output)
                     del s.output[:written]

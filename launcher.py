@@ -179,6 +179,9 @@ def move_loader(src, dst):
 
 
 UPGRADES = {
+    "generator.lua": {
+        "21958af183456fc70dbae650744078468d11e78db682774e008ac483ecf3b1bc",
+    },
     "recovery.lua": {
         "32b10b9ff0e31e51261e9af76d18ae98be9d7730aac01b019dd8ea59a3d50bf9",
     },
@@ -205,6 +208,7 @@ UPGRADES = {
         "46387945dbf86fb6107ce07daff9ab015b1e1831f3de292d4ce066a9a58ef560",
     },
     "gear.lua": {
+        "2c5408ce04004255c2f8319e2155eab72226b65587e7128770938834e853b847",
         "0e8deba770be1dbb210a1d7e4013a72e7397c5b99176e5792ae16387dc14d083",
         "d829f9ef0c25f01a95d57e9eed69dd8ab63f2a2cdec564bb99cbf4e5c8647b0f",
     },
@@ -219,6 +223,7 @@ UPGRADES = {
         "b179d4dc8e7afab3784eb756febb3b8e48ad5b2ab936e53e40d837ba7623d647",
     },
     "props.lua": {
+        "d9baa8919617b215bd36860f8374b7d39f9dadd14160b69185917f01250ca724",
         "c890aaa5f78f1107c317e00d95234f582d8b4a0fc50d7ae826b850f9cbac0d21",
         "3bd9427c324a706676ec209fdc98622bf75e62da761803e234a652a5fe51c119",
         "13e96ecdcffd28e6cee556b2f3dd97376fea01d3eb7f6cff63fc23533cca6663",
@@ -226,6 +231,7 @@ UPGRADES = {
         "68c86c0163f6a59e3afcd8ea0c245ac1ea4e96c834b3c77bd9148ab5a6e88c35",
     },
     "power.lua": {
+        "0fc1634ab2917085a9702e29132e5b0528da12f6747c02ffaa45868a9828de12",
         "71c079cdbc65f1d8474324a6b0769d4d49ee955d0d90aadf95b18d4284f21f0c",
         "d5f6ce25d837ed97dd7451b9d46d3b42ab975dfc04cbb384c58123c6d9a9fc1c",
         "1c7636006ff8bd5c19b69959827b81ee628638eeddb2fc2d3c93f995114cf3d4",
@@ -233,11 +239,13 @@ UPGRADES = {
         "f3433b852946c8e7695717b56cdc11c288e66fbf13bb5dbbbb653122a78edc97",
     },
     "main.lua": {
+        "142a69d214afc03c51ee77a9024ff4fe9d8f54bf5f392c7b96624bfe22bf9949",
         "95be9532211d711bffcea5473d1418da750467e36e884ffa1fb7927bacb9724b",
         "54fd9759520249f32b3c862c9d7ef57b0ae233885bee05d74d1db777c4329aed",
         "1dca786c3d6325274e15a6bae3f07b20777e3bc8483d6782175fb38015a8cd8b",
     },
     "boat.lua": {
+        "c57fae143b4a0fb84a3f658a9ac33e60cce2eda196ad70f3c18036fdc8f63a59",
         "f9f185a48e5783d1757b20c975c50b6bc0121cb9709274edf812da6d37b1d16a",
         "cd47a0e5f1d1beba32ace46aeec4f5b13598d00674e0c2d3c63c416e6e22cafb",
         "728c7bd8c7a5f16bd9b2a975778e062ef1c2f8a8f15d7c4fd79bf51dfe3d1eb2",
@@ -250,6 +258,7 @@ UPGRADES = {
         "a619b8dcee303059d808816d71099d3e00a40941d39c182b07b0a9382bd5391c",
     },
     "bridge.lua": {
+        "f3d0db6718c3e83acffccd0384081ee5e277f29694f6e1d4aba0d63c481b0a5e",
         "f5d62194eb9ea7fba735150afa0780cbd347d8433bc66eeb34dc16cd7bb7e045",
         "a0a2b19b5120b75221ace26c2fdc0d3ee2e03c266dfb70c2bf835d50ac545085",
     },
@@ -259,6 +268,7 @@ UPGRADES = {
         "9c06528d55180158794d7c939e30109da271c3099367ef6f275f2a254a6b7adc",
     },
     "crew.lua": {
+        "9542aef48b74354bec72d23b3ffc0a20b6795ff9c9d9c6024f0ab803b08f2cab",
         "67ac908e4c0a4a6fb30f0a239593651357a011dce636fe8b55fd12b0f3ece948",
         "a9362b12fb3079587ac87ae52c1fa669b897921e46bac559827bf6463cd2d4a6",
         "62fb17afadd5d3f7869412e9d2633fd3e51656d1a25a1cdb6b9539d2a25f9217",
@@ -274,6 +284,7 @@ UPGRADES = {
         "1a8987567f272d4d4171ffcc01bd3bd9b7681ece225ed2fbb5b7fa4c6af7e109",
     },
     "session.lua": {
+        "64348163a27f32b4648f2a9b78b34b50ab0e6db24bcccfff6aa31f2b3f4758db",
         "88c957cdd0b1ab78b82e03c5f2065bce9378bd7ba1af1278a0f64a837ed361ad",
         "58d8a45530fcc00c14f3ac5401e9479fbc7fcfc4c1a3f94eff4badf30123df73",
         "222858be98ad3c29de5b5d90221434c7280acee6daa333c9c38ee9c6b99edc39",
@@ -1565,7 +1576,7 @@ class Launcher:
                 return False
             self.unlock()
             persist(self.folder, self.channel)
-            self.status.set("Bridge stopped. Checkpoints are in your profile.")
+            self.status.set("Bridge stopped. If Voyage restarts, exit it and rejoin here. Checkpoints are in your profile.")
         return True
 
     def close(self):

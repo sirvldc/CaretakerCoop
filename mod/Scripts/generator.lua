@@ -10,7 +10,14 @@ local rows={}
 local scan,due,index=0,0,0
 local function valid(a) return a and a:IsValid() end
 local function id(k)
-    return type(k)=="string" and #k<90 and k:match("^i[hgjk]?%-?%d+#VoyageModuleSocketView%d*$")
+    if type(k)~="string" or #k>512 then return false end
+    local actor,port=k:match("^(.+)#VoyageModuleSocketView([%w_]*)$")
+    if not actor or not (port:match("^%d*$") or port=="Input" or port=="Output") then return false end
+    -- Dock generators use stable map paths. A barge attachment has a
+    -- literal # in its normalized level name before the port delimiter.
+    return actor:match("^i[hgjk]?%-?%d+$") or actor:match(
+        "^p/Game/Maps/VoyageWorld2/_Generated_/[%w_]+%.VoyageWorld2:PersistentLevel%.BP_[%w_]+_UAID_[%w_]+$") or
+        actor:match("^p/Game/Maps/Boats/TestBoat_LevelInstance_#%.TestBoat:PersistentLevel%.BP_Boat_Barge_C%d+LevelInstanceBP_AttachmentVirtualSocketActor_C_%d+$")
 end
 local function key(s)
     local k=power.keyOf(s:GetOwner()).."#"..s:GetFName():ToString()
@@ -86,31 +93,38 @@ local function clear(r)
     if valid(r.span) then r.span:K2_DestroyComponent(r.span) end
     r.span,r.other=nil,nil
 end
+function G.span(r,s,b,v,rope)
+    if valid(r.span) and r.start==s:GetAddress() and r.other==b:GetAddress() then return end
+    clear(r)
+    local cls=StaticFindObject("/Script/CableComponent.CableComponent")
+    if not valid(cls) then return end
+    local x,y=s:K2_GetComponentLocation(),b:K2_GetComponentLocation()
+    local d=math.sqrt((x.X-y.X)^2+(x.Y-y.Y)^2+(x.Z-y.Z)^2)
+    if d<1 or d>5000 then return end
+    local c=s:GetOwner():AddComponentByClass(cls,true,{Translation=x,
+        Rotation={X=0,Y=0,Z=0,W=1},Scale3D={X=1,Y=1,Z=1}},false)
+    if not valid(c) then return end
+    r.span=c
+    c:SetCollisionEnabled(0)
+    c.bEnableCollision=false
+    c.CableWidth,c.CableLength,c.CableGravityScale=3.5,d,0
+    if rope then c.CableWidth,c.CableLength,c.CableGravityScale=6,d*1.03,0.2 end
+    c.bAttachStart,c.bAttachEnd=true,true
+    c:K2_AttachToComponent(s,FName("None"),2,2,1,false)
+    c.EndLocation={X=0,Y=0,Z=0}
+    c:SetAttachEndToComponent(b,FName("None"))
+    c:SetHiddenInGame(false,false)
+    c:SetVisibility(true,false)
+    r.start,r.other=s:GetAddress(),b:GetAddress()
+    log("%s: replacement span %s length %.1f",rope and "mooring" or "generator",v,d)
+end
+G.clear=clear
 local function display(r,s,v)
     if v and v~="-" and not mounted(s) and not mounted(s:GetConnectedSocket()) then
-        local b=s:GetConnectedSocket()
-        if valid(r.span) and r.other==b:GetAddress() then return end
-        clear(r)
-        local cls=StaticFindObject("/Script/CableComponent.CableComponent")
-        if not valid(cls) then return end
-        local x,y=s:K2_GetComponentLocation(),b:K2_GetComponentLocation()
-        local d=math.sqrt((x.X-y.X)^2+(x.Y-y.Y)^2+(x.Z-y.Z)^2)
-        if d<1 or d>5000 then return end
-        local c=s:GetOwner():AddComponentByClass(cls,true,{Translation=x,
-            Rotation={X=0,Y=0,Z=0,W=1},Scale3D={X=1,Y=1,Z=1}},false)
-        if not valid(c) then return end
-        r.span=c
-        c:SetCollisionEnabled(0)
-        c.bEnableCollision=false
-        c.CableWidth,c.CableLength,c.CableGravityScale=3.5,d,0
-        c.bAttachStart,c.bAttachEnd=true,true
-        c:K2_AttachToComponent(s,FName("None"),2,2,1,false)
-        c.EndLocation={X=0,Y=0,Z=0}
-        c:SetAttachEndToComponent(b,FName("None"))
-        c:SetHiddenInGame(false,false)
-        c:SetVisibility(true,false)
-        r.other=b:GetAddress()
-        log("generator: replacement span %s length %.1f",v,d)
+        for _,pair in pairs(power.direct or {}) do
+            if (pair.a==v and pair.b==key(s)) or (pair.b==v and pair.a==key(s)) then clear(r) return end
+        end
+        G.span(r,s,s:GetConnectedSocket(),v)
     else clear(r) end
 end
 local function publish(k,r,v)

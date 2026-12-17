@@ -46,6 +46,9 @@ class OrderedRadio:
         self.sent = self.full = 0
         self.opens = []
         self.closed = False
+        self.limited = False
+        self.delivery = collections.deque()
+        self.until = 0.0
 
     def start(self, k, remote):
         assert k == key
@@ -59,7 +62,13 @@ class OrderedRadio:
             return False
         if data[:1] == b"O":
             self.opens.append(data)
-        channels[dest].put((self.id, data))
+        if self.limited and dest == ids[2]:
+            # Model one ordered 96 kB/s downstream, including game traffic.
+            # Do not sleep here, other seats should make progress.
+            self.until = max(time.monotonic(), self.until) + len(data) / 96000
+            self.delivery.append((self.until, dest, data))
+        else:
+            channels[dest].put((self.id, data))
         return True
 
     def recv(self):
@@ -69,7 +78,9 @@ class OrderedRadio:
             return None
 
     def tick(self):
-        pass
+        while self.delivery and self.delivery[0][0] <= time.monotonic():
+            _, dest, data = self.delivery.popleft()
+            channels[dest].put((self.id, data))
 
     def close(self):
         self.closed = True
@@ -186,7 +197,12 @@ with tempfile.TemporaryDirectory(dir=root / ".local") as tmp:
             print(
                 f"PASS simulated relay 100 RTTs median {statistics.median(samples):.2f} ms p95 {sorted(samples)[94]:.2f} ms"
             )
-        snapshot = original + secrets.token_bytes(26019)
+        measure = "--checkpoint-timing" in sys.argv
+        if measure:
+            snapshot = original[:385383]
+            radios[1].limited = True
+        else:
+            snapshot = original + secrets.token_bytes(26019)
         (saves(1) / "CC_Checkpoint.sav").write_bytes(snapshot)
 
         def copies_received():
@@ -198,7 +214,23 @@ with tempfile.TemporaryDirectory(dir=root / ".local") as tmp:
             except (FileNotFoundError, PermissionError):
                 return False
 
-        wait(copies_received)
+        if measure:
+            delays = []
+            begin = time.monotonic()
+            while not copies_received():
+                assert time.monotonic() - begin < 25
+                n = len(delays) + 600
+                start = time.monotonic()
+                send(1, f"2|ping|{n}|{n}|Host\n")
+                wait(lambda: seen(2, f"1|ping|{n}|{n}|Host"))
+                send(2, f"1|pong|{n}|{n}|Crew\n")
+                wait(lambda: seen(1, f"2|pong|{n}|{n}|Crew"))
+                delays.append(time.monotonic() - start)
+                time.sleep(0.03)
+            print(f"Checkpoint over 96 kB/s, {len(delays)} pings, worst RTT {max(delays)*1000:.1f} ms",flush=True)
+            assert max(delays) < 0.5, "world transfer blocked gameplay"
+        else:
+            wait(copies_received, timeout=40)
         assert radios[1].full > 0
         assert all(not (d / "transition").exists() for d in ios.values())
         # Drop a guest's virtual stream and replay an old open packet after

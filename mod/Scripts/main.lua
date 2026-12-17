@@ -6,6 +6,17 @@ local profile = cmd:match("%-ccProfile=([%w_]+)")
 if not profile then log("Inactive in standard launch") return end
 local role = cmd:match("%-ccRole=(%a+)")
 local probe = cmd:find("-ccProbe",1,true)
+-- Steam can restart Voyage with the previous command line after a
+-- crash. The bridge has already exited and stale mailbox data must not
+-- open a disconnected copy. Launcher.prepare clears stop for a new run.
+if not probe then
+    local stopped=io.open("ue4ss/Mods/CaretakerCoop/io/"..profile.."/stop","rb")
+    if stopped then
+        stopped:close()
+        log("Session ended. Exit Voyage and rejoin through CaretakerCoop.")
+        return
+    end
+end
 local t, travel, seen, world, session = 0,false,false,nil,nil
 local life=require("lifetime")
 local map,loading,needsFresh

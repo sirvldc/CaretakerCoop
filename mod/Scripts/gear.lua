@@ -85,6 +85,12 @@ local function anchorSocket(a, body)
 end
 
 M.weaponInHand = false
+-- Respect a deliberate off immediately. Allow two scans for a missing
+-- attachment to reappear while equipping or climbing.
+function M.observeLight(enabled,t)
+    if enabled~=nil then M.light,M.observedAt=enabled,t
+    elseif not M.observedAt or t-M.observedAt>.35 then M.light=false end
+end
 local function weaponEntries(pawn, out)
     local inHand = false
     local body = pawn.Mesh
@@ -94,13 +100,13 @@ local function weaponEntries(pawn, out)
     local attached = {}
     pawn:GetAttachedActors(attached, true, true)
     weaponPaths = {}
-    M.light=false
+    local enabled
     for _, x in ipairs(attached) do
         pcall(function()
             local a = x.get and x:get() or x
             if not a:IsValid() then return end
             if a:GetClass():GetFName():ToString():lower():find("headlight",1,true) then
-                if a.bLightEnabled then M.light=true end
+                enabled=enabled or a.bLightEnabled==true
             end
             if a.bHidden then return end
             -- Only cables themselves: a stowed cable reel is shown like any crate.
@@ -138,6 +144,7 @@ local function weaponEntries(pawn, out)
     end
     M.weaponPaths = weaponPaths
     M.weaponInHand = inHand
+    M.observeLight(enabled,now())
 end
 
 -- The body to read: main.lua sets it (the character, also while a drone is flown).
@@ -183,6 +190,23 @@ local function parse(entry)
     return table.unpack(f)
 end
 
+local function pose(c,lx,ly,lz,rp,ry,rr,sx,sy,sz)
+    c:K2_SetRelativeLocationAndRotation({ X = tonumber(lx), Y = tonumber(ly), Z = tonumber(lz) },
+        Rot(tonumber(rp), tonumber(ry), tonumber(rr)), false, {}, true)
+    c:SetRelativeScale3D({ X = tonumber(sx), Y = tonumber(sy), Z = tonumber(sz) })
+end
+
+local function identity(entry)
+    local kind,asset,socket,_,_,_,_,_,_,_,_,_,mats=parse(entry)
+    if kind then return table.concat({kind,asset,socket,mats},",") end
+end
+local function move(path,entry)
+    local c=StaticFindObject(path)
+    if not alive.of(c) then return false end
+    local _,_,_,lx,ly,lz,rp,ry,rr,sx,sy,sz=parse(entry)
+    pose(c,lx,ly,lz,rp,ry,rr,sx,sy,sz)
+    return true
+end
 local function addOne(puppet,entry)
     local kind,asset,socket,lx,ly,lz,rp,ry,rr,sx,sy,sz,mats=parse(entry)
     if not kind then return end
@@ -198,9 +222,7 @@ local function addOne(puppet,entry)
     local c = puppet:AddComponentByClass(StaticFindObject(kind == "K" and SKEL_CLASS or STATIC_CLASS), true, IDENTITY, false)
     if kind == "K" then c:SetSkeletalMeshAsset(mesh) else c:SetStaticMesh(mesh) end
     c:K2_AttachToComponent(body, FName(socket), 0, 0, 0, false)
-    c:K2_SetRelativeLocationAndRotation({ X = tonumber(lx), Y = tonumber(ly), Z = tonumber(lz) },
-        Rot(tonumber(rp), tonumber(ry), tonumber(rr)), false, {}, true)
-    c:SetRelativeScale3D({ X = tonumber(sx), Y = tonumber(sy), Z = tonumber(sz) })
+    pose(c,lx,ly,lz,rp,ry,rr,sx,sy,sz)
     pcall(function() c:SetCollisionEnabled(0) end)
     local slot = 0
     for mp in (mats or ""):gmatch("[^+]+") do
@@ -239,6 +261,27 @@ function M.show()
     -- Only what changed is swapped: rebuilding everything each time flickered.
     local want = {}
     for entry in wanted:gmatch("[^;]+") do want[entry] = true end
+    -- Each movement of the dismantler changes its bone-relative pose.
+    -- Reuse a disappearing component only on the same actor, bone, mesh
+    -- and materials. Each old path may satisfy just one new entry.
+    local spare={}
+    for entry,path in pairs(added) do
+        if path and not want[entry] then
+            local k=identity(entry)
+            spare[k]=spare[k] or {}
+            table.insert(spare[k],entry)
+        end
+    end
+    for entry in pairs(want) do
+        if not added[entry] then
+            local matches=spare[identity(entry)]
+            local old=matches and table.remove(matches)
+            if old then
+                local ok,moved=pcall(move,added[old],entry)
+                if ok and moved then added[entry],added[old]=added[old],nil end
+            end
+        end
+    end
     for entry, path in pairs(added) do
         if not want[entry] then if path then removeAdded(path) end added[entry] = nil end
     end
@@ -291,6 +334,7 @@ function M.handle(msg)
 end
 
 function M.reset()
+    M.observedAt,M.lastLight,M.light=nil,nil,false
     wanted=nil
     lastPoll, lastSent, sent, shownFor, shownList, added = -100, -100, nil, nil, nil, {}
 end

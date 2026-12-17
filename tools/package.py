@@ -44,6 +44,11 @@ def notices(dst):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
+        "--public-player",
+        action="store_true",
+        help="Include the dedicated distribution player client from the ignored build directory",
+    )
+    parser.add_argument(
         "--assemble",
         action="store_true",
         help="Reuse the launcher already built in dist",
@@ -52,6 +57,8 @@ def main():
         "--bridge", type=Path, default=Path("target/release/caretaker-coop.exe")
     )
     args = parser.parse_args()
+    if args.public_player and args.assemble:
+        raise ValueError("Build public packages from scratch")
     build = Path(".local/pack")
     build.mkdir(parents=True, exist_ok=True)
     out = Path("dist/CaretakerCoop")
@@ -88,6 +95,18 @@ def main():
         )
     copy(args.bridge, out / "caretaker-coop.exe")
     copy(launcher.package(), out / "ue.zip")
+    if args.public_player:
+        import epic_sdk, json
+
+        if epic_sdk.bundled().exists():
+            raise ValueError("Remove the local player.cfg before building a release")
+        values = epic_sdk.settings(root / ".local/dist-client/client.dat")
+        (out / "player.cfg").write_text(
+            json.dumps(dict(zip(epic_sdk.FIELDS, [s.decode() for s in values]))),
+            encoding="ascii",
+        )
+    elif (out / "player.cfg").exists():
+        raise ValueError("Unexpected player configuration in output")
     notices(out / "Notices")
     for f in ("README.md", "LICENSE", "THIRD_PARTY.md", "TESTING.md", "EPIC.md"):
         copy(Path(f), out / f)
@@ -97,6 +116,7 @@ def main():
             "launcher.py",
             "Cargo.toml",
             "epic_pipe.py",
+            "epic_rooms.py",
             "epic_sdk.py",
             "epic_session.py",
             "Cargo.lock",
@@ -142,6 +162,10 @@ def main():
     # Include the upstream ZIP unmodified and distribute matching sources in
     # both formats. Keep the executable self-contained for offline installs.
     extras = []
+    if args.public_player:
+        extras.extend(
+            ["--add-data", str((out / "player.cfg").resolve()) + os.pathsep + "."]
+        )
     for name in (
         "mod",
         "Notices",

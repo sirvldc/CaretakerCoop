@@ -1,20 +1,23 @@
-# Epic relay setup
+# Online games in CaretakerCoop 0.4.0
 
-Version 0.3.0 supports LAN and Epic Online Services (EOS). Two separate EOS identities on one PC have exchanged data through a real Epic relay. A playthrough on separate PCs remains unverified.
+## Players
 
-## Developer setup
+Use the [Windows release](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.0) on each PC. **Online** and **Public** are enabled by default. See [Host and Join](README.md#play-over-the-internet) for instructions. There are no configuration fields to fill in. Epic Connect authenticates a device user automatically. Two launchers under one Windows account may reuse the same identity.
 
-1. Use a dedicated product in the [Epic Developer Portal](https://dev.epicgames.com/portal). This test uses CaretakerCoop's RelayTest deployment in the Live sandbox. It allows device login without organization membership. The Windows client has a custom policy with User required selected and no optional service actions. Connect login and [EOS P2P](https://dev.epicgames.com/docs/epic-online-services/multiplayer/nat-p2p-interface/p2p-guide/p2p-intro) worked with those settings. Keep server policies, developer credentials and unrelated games out of the setup.
-2. Setup downloads and verifies the SDK and notices on first use. The launcher loads `EOSSDK-Win64-Shipping.dll` from `%LOCALAPPDATA%\CaretakerCoop\Epic`. Use the signed x64 SDK 1.20.1.3 with SHA-256 `8388bf14d862eac527263d76a5fb144062622b3c38b6043286ccb7767ed6aaf9`. The loader checks the hash and version. The runtime and client configuration are excluded from this repository and the release executable.
-3. Use **Setup** to save the product ID, sandbox ID, deployment ID, client ID and public game client's secret. Windows DPAPI protects `client.dat` for the current Windows user. Never paste account passwords, server keys or invitation codes in logs or issues.
+On first use the launcher downloads Epic's Windows runtime, its license and notices to `%LOCALAPPDATA%\CaretakerCoop\Epic`. It checks each file against a pinned SHA-256 digest. The x64 SDK version is 1.20.1.3. If setup fails, check internet access and retry. Never disable security software to install a mod.
 
-## Playing a test session
+The directory uses [public EOS lobbies](https://dev.epicgames.com/docs/epic-online-services/multiplayer/lobbies-and-sessions/security-considerations?lang=en-US) to show up to 100 compatible results. The listing contains a game name, random identifier and Epic owner identity. It does not contain the world file or session key. Guests request a seat over Epic P2P, then receive the world through the game connection. Public hosting permits strangers to do this. Turn off **Public** for trusted groups. Both modes use forced Epic relays with local loopback connections to the Rust bridge.
 
-- Both sides need the same deployment and different EOS product users. Starting Epic mode requests a device identity through Connect. A second launcher under the same Windows identity may reuse it.
-- The host selects **Epic relay**, chooses a world, starts hosting, then copies the invitation once the bridge is ready. Anyone with the invitation can request a world copy. Share privately with trusted players.
-- Guests select **Join** and **Epic relay**, paste the invitation, and choose different seats from 2 through 4. Leave the launcher running. The Rust bridge uses loopback only in this mode. The SDK requests forced relays. No inbound port forwarding or LAN address is configured by the launcher.
+## Recovery
+
 - Leave **Auto migration** enabled on each participant for automatic takeover. The host chooses one guest with a verified checkpoint. The successor's Epic product user ID travels inside the encrypted session. When the old host exits, the backup relaunches as seat 1 and followers switch to the new relay socket with a rotated key. After an unexpected disconnect, the backup waits 35 seconds and followers probe the new host before restarting. A network partition or simultaneous failures can still interrupt play. Progress since the last checkpoint can be lost.
-- If automatic takeover fails, exit the old session everywhere first. One guest uses **Take over** and the newest received checkpoint, starts a new Epic session and shares the new invitation.
+- If automatic takeover fails, exit the old session everywhere first. One guest uses **Take over** and the newest received checkpoint, starts a new Epic session and shares the new game name or private invitation.
+
+## Developer builds
+
+A plain source build has **Setup** for a developer's own deployment. Use a dedicated product and player client in the [Epic Developer Portal](https://dev.epicgames.com/portal). The distribution policy requires a user and allows only the lobby actions `connect`, `readLobby` and `findLobbies`. Test with two distinct device users. Keep server policies and administrator credentials out of the client.
+
+For a distribution build, prepare a separate DPAPI-protected `.local/dist-client/client.dat` using the same schema as Setup, then run `python tools/package.py --public-player`. The builder embeds this dedicated configuration in the EXE and includes `player.cfg` in the portable folder. Anyone can extract the player configuration, including its client secret. See [Epic's guidance on game client values](https://forums.unrealengine.com/t/knowledge-base-should-i-encrypt-eos-sdk-configuration-values-such-as-the-client-secret-in-my-game-client-build/2857561). Never commit the configuration to source or use personal credentials. The ordinary build excludes the configuration.
 
 ## Reproduce the local checks
 
@@ -38,4 +41,13 @@ python tests/epic_steam.py --steam
 python tests/epic_steam.py --steam-crash
 ```
 
-The first command uses generated bytes. The last four use the preview executable under `dist` by default. Append `--release` to test the packaged Windows release. They require the installed mod and a disposable `test1` profile with a checkpoint. Both `--steam` and `--steam-crash` launch and restart the game. They use separate co-op profiles. Close the promoted game normally after the checkpoint is confirmed. Never distribute SDK files, client settings or test profiles with these scripts.
+The first command uses generated bytes. The last four use the preview executable under `dist` by default. Append `--release` to test the packaged Windows release. They require the installed mod and a disposable `test1` profile with a checkpoint. Both `--steam` and `--steam-crash` launch and restart the game. They use separate co-op profiles. Close the promoted game normally after the checkpoint is confirmed. Keep SDK files, developer settings and test profiles out of source control.
+
+## Public game regression tests
+
+Run `python tests/rooms.py` offline to exercise room IDs and seat assignment. The following Windows commands require the distribution build, its dedicated build configuration, the installed mod, Ubuntu as above and Voyage closed. They briefly publish test games containing generated data. They do not start Steam.
+
+```powershell
+python tests/rooms.py --live
+python tests/epic_steam.py --crash --release --public-test
+```

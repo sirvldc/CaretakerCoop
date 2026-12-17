@@ -22,8 +22,20 @@ def ubuntu():
 
     r = sdk.Radio(root / ".local/eos-interface/runtime")
     try:
-        config, key, host = json.loads(input())
+        config, key, host, title, world, discover = json.loads(input())
         uid = r.start(key, host, client=sdk.validate(config))
+        if title:
+            r.publish(title, world, key, root / ".local")
+        if discover:
+            import epic_rooms
+
+            directory = epic_rooms.Directory(r)
+            for attempt in range(5):
+                if any(row[:2] == [discover, host] for row in directory.find()):
+                    break
+                time.sleep(2)
+            else:
+                raise RuntimeError("Promoted host was not listed")
         respond(uid)
         for line in sys.stdin:
             frames = json.loads(line)
@@ -48,7 +60,9 @@ def ubuntu():
 
 
 class LinuxRadio:
-    def __init__(self):
+    def __init__(self, client=None, title="", world=None, discover=""):
+        self.discover = discover
+        self.client, self.title, self.world = client, title, world
         self.out = []
         self.received = deque()
         self.relay_peers = set()
@@ -69,7 +83,7 @@ class LinuxRadio:
         self.host = remote
         import launcher
 
-        cfg = sdk.settings(launcher.PROFILES / "Epic/client.dat")
+        cfg = self.client or sdk.settings(launcher.PROFILES / "Epic/client.dat")
         self.proc = subprocess.Popen(
             [
                 "wsl.exe",
@@ -94,7 +108,15 @@ class LinuxRadio:
 
         threading.Thread(target=read, daemon=True).start()
         self.uid = self.request(
-            [dict(zip(sdk.FIELDS, [v.decode() for v in cfg])), key, remote], 125
+            [
+                dict(zip(sdk.FIELDS, [v.decode() for v in cfg])),
+                key,
+                remote,
+                self.title,
+                self.world,
+                self.discover,
+            ],
+            155,
         )
         if not isinstance(self.uid, str) or len(self.uid) != 32 or self.uid == remote:
             raise RuntimeError("Two different Epic product users required")

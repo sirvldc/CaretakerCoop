@@ -23,3 +23,5 @@ client.tmp
 *.secret
 *.so
 *.dylib
+player.cfg
+*.reply

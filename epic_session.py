@@ -19,7 +19,16 @@ def verify(root):
 
 
 def launch(
-    slot, remote, channel, folder, key, script, flags, migrate=False, probe=False
+    slot,
+    remote,
+    channel,
+    folder,
+    key,
+    script,
+    flags,
+    migrate=False,
+    probe=False,
+    title="",
 ):
     exe = (
         [sys.executable]
@@ -37,7 +46,12 @@ def launch(
                 remote or "-",
             ],
             creationflags=flags,
-            env={**os.environ, "CC_KEY": key, "CC_MIGRATION": str(int(migrate))},
+            env={
+                **os.environ,
+                "CC_KEY": key,
+                "CC_MIGRATION": str(int(migrate)),
+                "CC_TITLE": title,
+            },
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=log,
@@ -57,6 +71,7 @@ def run(
     flags=0,
     migrate=False,
     probe=False,
+    title="",
 ):
     pipe = proc = None
     try:
@@ -92,6 +107,8 @@ def run(
                 radio.tick()
                 time.sleep(0.005)
             return
+        if title and slot == 1:
+            radio.publish(title, folder.name.split("_")[1], key, channel)
         tmp = channel / "epic.tmp"
         tmp.write_text(uid, encoding="ascii")
         tmp.replace(channel / "epic.user")
@@ -157,6 +174,8 @@ def worker(bridge, profiles, binary, flags, args, probe=False):
     threading.Thread(target=monitor, daemon=True).start()
     try:
         config = profiles / "Epic"
+        if epic_sdk.bundled().is_file():
+            epic_sdk.install_runtime(config)
         verify(config)
         api = epic_sdk.Radio(config)
         run(
@@ -172,6 +191,7 @@ def worker(bridge, profiles, binary, flags, args, probe=False):
             flags,
             migrate=os.environ.get("CC_MIGRATION") == "1",
             probe=probe,
+            title=os.environ.get("CC_TITLE", ""),
         )
     except Exception as exc:
         # Never log configuration values or invite codes.

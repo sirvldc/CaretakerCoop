@@ -1,13 +1,17 @@
 """Windows packaged worker migrating from a live Linux EOS host, optionally with Steam."""
 
-import sys, time, threading, secrets, tempfile, shutil
+import sys, time, threading, secrets, tempfile, shutil, os
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from pathlib import Path
 from epic_live import LinuxRadio, root
 import launcher as app
 import epic_session as session
+import epic_sdk as sdk
 
+public = "--public-test" in sys.argv
+if public:
+    sys.argv.remove("--public-test")
 release = "--release" in sys.argv
 if release:
     sys.argv.remove("--release")
@@ -17,6 +21,10 @@ if sys.argv[1:] not in (["--live"], ["--steam"], ["--crash"], ["--steam-crash"])
     )
 live = sys.argv[1] in ("--steam", "--steam-crash")
 crash = sys.argv[1] in ("--crash", "--steam-crash")
+if public and (live or not release or app.running()):
+    raise SystemExit(
+        "Public test requires --release with a headless test and Voyage closed"
+    )
 if live and app.running():
     raise RuntimeError("Voyage already open")
 steam, binary = app.detect()
@@ -31,11 +39,24 @@ world, key = secrets.token_hex(8), secrets.token_hex(32)
 base = Path(tempfile.mkdtemp(dir=root / ".local", prefix="eos-"))
 print(base, world, flush=True)
 seed = app.PROFILES / "test1/Saved/SaveGames/CC_Checkpoint.sav"
+title = ""
+client = None
+if public:
+    seed = base / "test.sav"
+    seed.write_bytes(bytes.fromhex("c1832a9e") + secrets.token_bytes(262144))
+    os.environ["USERPROFILE"] = str(base / "fixture")
+    app.DATA = base / "fixture/AppData/Local"
+    app.PROFILES = app.DATA / "CaretakerCoop"
+    title = "Migration " + secrets.token_hex(4)
+    client = sdk.settings(root / ".local/dist-client/client.dat")
 app.check_save(seed)
 errors = []
 stop = threading.Event()
 threads = []
 c = app.Launcher.__new__(app.Launcher)
+c.public, c.session_title = public, title
+for widget in ("name_input", "join_panel", "host_panel", "warning"):
+    setattr(c, widget, Mock())
 for (
     name
 ) in "mode status prompt start token select quick seat file code addr root copy address".split():
@@ -85,7 +106,9 @@ def wait(check, limit=120, watch=False):
 
 
 def linux(slot, token, remote):
-    radio = LinuxRadio()
+    radio = LinuxRadio(
+        client, title if slot == 1 else "", world, title if slot == 2 else ""
+    )
     name = app.profile_name(world, slot)
     folder = base / "CaretakerCoop" / name
     channel = base / "io" / name
@@ -184,7 +207,13 @@ try:
             (channel / "stop").touch()
         print("Previous host offline", flush=True)
         old_channel = c.channel
-        wait(lambda: c.player == 1 and (c.channel / "ready").exists(), 170, True)
+        wait(
+            lambda: c.player == 1
+            and (c.channel / "ready").exists()
+            and (c.channel / "epic.user").exists(),
+            170,
+            True,
+        )
         assert (old_channel / "transition").read_text().split()[-1] == (
             "0" if crash else "1"
         )
@@ -201,6 +230,10 @@ try:
         other, guest = linux(2, c.key, (c.channel / "epic.user").read_text())
         wait(lambda: (guest / "ready").exists(), 120, True)
         assert (c.channel / "epic.user").read_text() in other.relay_peers
+        if public:
+            print(
+                "PASS Ubuntu found the same game name under the new owner", flush=True
+            )
         print("PASS previous host rejoined the promoted game through Epic", flush=True)
         if live:
             wait(

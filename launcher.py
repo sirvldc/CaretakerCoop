@@ -2,7 +2,7 @@
 
 from pathlib import Path
 import socket
-import epic_pipe, epic_session
+import epic_pipe, epic_session, epic_rooms, epic_sdk
 import hashlib, hmac, ipaddress, os, re, secrets, shutil, subprocess, sys, tempfile, time, urllib.request, zipfile
 import tkinter as tk
 from tkinter import ttk, filedialog
@@ -515,21 +515,38 @@ class Launcher:
             ).grid(row=row, column=0, columnspan=3, sticky="ew", pady=4)
 
         label("CARETAKER  /  CO-OP", 0, font=("Segoe UI", 21, "bold"), fg="#ffca78")
-        label("v0.3.0    •    LAN and Epic relay    •    Steam build " + VERSION, 1)
+        label("v0.4.0    •    Online and LAN    •    Steam build " + VERSION, 1)
         tabs = tk.Frame(root, bg=bg)
         tabs.grid(row=2, column=0, columnspan=3, sticky="ew", pady=14)
         for option in ("Host", "Join", "Take over"):
             ttk.Radiobutton(
                 tabs, text=option, variable=self.mode, value=option, command=self.change
-            ).pack(side="left", padx=(0, 30))
-        self.epic_var = tk.BooleanVar(value=(PROFILES / "Epic/client.dat").is_file())
+            ).pack(side="left", padx=(0, 14))
+        public = epic_sdk.bundled().is_file()
+        self.epic_var = tk.BooleanVar(
+            value=public or (PROFILES / "Epic/client.dat").is_file()
+        )
         self.epic_toggle = ttk.Checkbutton(
-            tabs, text="Epic relay", variable=self.epic_var, command=self.change
+            tabs, text="Online", variable=self.epic_var, command=self.change
         )
         self.epic_toggle.pack(side="left")
-        ttk.Button(tabs, text="Setup", command=self.epic_setup).pack(
-            side="left", padx=(8, 0)
+        self.listed = tk.BooleanVar(value=public)
+        self.list_toggle = ttk.Checkbutton(
+            tabs, text="Public", variable=self.listed, command=self.change
         )
+        self.list_toggle.pack(side="left", padx=(10, 0))
+        if not public:
+            ttk.Button(tabs, text="Setup", command=self.epic_setup).pack(
+                side="left", padx=(8, 0)
+            )
+        self.room_name = tk.StringVar(
+            value="Lighthouse " + str(1000 + secrets.randbelow(9000))
+        )
+        self.searching = False
+        self.search_epoch = 0
+        self.rooms = []
+        self.session_title = ""
+        self.public = False
         self.select = ttk.Button(root, text="Select save…", command=self.pick)
         self.select.grid(row=3, column=0, sticky="w")
         self.filename = tk.Label(
@@ -572,10 +589,46 @@ class Launcher:
             activeforeground="white",
         )
         self.prompt.grid(row=12, column=1, columnspan=2)
-        label(
-            "Guests receive a world copy. Invite trusted friends only.\nAuto migration restarts Voyage. Unsaved progress can be lost.",
-            8,
+        self.warning = tk.StringVar()
+        label("", 8, textvariable=self.warning, wraplength=460)
+        self.private_widgets = [
+            w for row in range(4, 8) for w in root.grid_slaves(row=row)
+        ]
+        self.host_panel = tk.Frame(root, bg=bg)
+        tk.Label(self.host_panel, text="Public game name", fg="#acd0d6", bg=bg).pack(
+            anchor="w", pady=(12, 5)
         )
+        self.name_input = ttk.Entry(
+            self.host_panel, textvariable=self.room_name, width=43
+        )
+        self.name_input.pack(fill="x")
+        tk.Label(
+            self.host_panel,
+            text="Players can find this name in Join. Up to four players.",
+            fg="#83e3d2",
+            bg=bg,
+        ).pack(anchor="w", pady=12)
+        self.join_panel = tk.Frame(root, bg=bg)
+        self.games = tk.Listbox(
+            self.join_panel,
+            height=5,
+            exportselection=False,
+            bg="#122c36",
+            fg="white",
+            selectbackground="#ffc167",
+            selectforeground="#0b1c25",
+            font=("Segoe UI", 11),
+            bd=0,
+            highlightthickness=1,
+            highlightbackground="#335460",
+            activestyle="none",
+        )
+        scroll = ttk.Scrollbar(self.join_panel, command=self.games.yview)
+        self.games.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.games.pack(side="left", fill="both", expand=True)
+        self.games.bind("<Double-Button-1>", lambda e: self.begin())
+        self.games.bind("<Return>", lambda e: self.begin())
         self.start = tk.Button(
             root,
             text="Install and host",
@@ -587,7 +640,15 @@ class Launcher:
             command=self.begin,
         )
         self.start.grid(row=9, column=0, columnspan=3, sticky="ew", pady=12)
-        label("", 10, textvariable=self.status, wraplength=460, fg="#83e3d2", height=3)
+        label(
+            "",
+            10,
+            textvariable=self.status,
+            width=54,
+            wraplength=390,
+            fg="#83e3d2",
+            height=3,
+        )
         ttk.Button(root, text="Remove loader", command=self.uninstall).grid(
             row=11, column=0, sticky="w"
         )
@@ -694,8 +755,24 @@ class Launcher:
         if self.proc:
             self.mode.set(self.sessionmode)
             self.epic_var.set(self.online)
+            self.listed.set(self.public)
             return
+        self.search_epoch += 1
         self.online = self.epic_var.get()
+        self.public = self.online and self.listed.get()
+        self.list_toggle.configure(state="normal" if self.online else "disabled")
+        self.host_panel.grid_remove()
+        self.join_panel.grid_remove()
+        self.name_input.configure(state="normal")
+        for w in self.private_widgets:
+            if self.public:
+                w.grid_remove()
+            else:
+                w.grid()
+        self.select.configure(text="Select save…", command=self.pick)
+        self.warning.set(
+            "Guests receive a world copy. Invite trusted friends only.\nAuto migration restarts Voyage. Unsaved progress can be lost."
+        )
         self.invite_hint.set(
             "Epic invitation    /    relay only"
             if self.online
@@ -724,7 +801,9 @@ class Launcher:
         self.token.configure(state="normal" if guest else "readonly")
         self.select.configure(state="disabled" if guest else "normal")
         self.seat.configure(state="readonly" if guest else "disabled")
-        self.start.configure(text="Install and join" if guest else "Install and host")
+        self.start.configure(
+            text="Install and join" if guest else "Install and host", state="normal"
+        )
         self.quick.configure(
             state="disabled" if guest else "normal",
             text=(
@@ -750,6 +829,109 @@ class Launcher:
                     else "Start hosting before copying the invitation."
                 )
             )
+        if self.public:
+            panel = self.join_panel if guest else self.host_panel
+            panel.grid(row=4, column=0, columnspan=3, rowspan=4, sticky="nsew", pady=6)
+            if guest:
+                self.select.configure(
+                    text="Refresh", command=self.refresh, state="normal"
+                )
+                self.file.set("Public games   •   4 players max")
+                self.warning.set(
+                    "Join hosts you trust. Their world will load on your PC.\nIf promoted, you will host this public game."
+                )
+                self.start.configure(text="Join game", state="disabled")
+                self.rooms = []
+                self.games.delete(0, tk.END)
+                self.refresh()
+            else:
+                self.warning.set(
+                    "Anyone can join and receive a world copy. Use a test save.\nTurn off Public to invite only people you trust."
+                )
+                self.start.configure(text="Host public game")
+                self.status.set(
+                    "Choose a save and a game name. No invite code required."
+                )
+
+    def room_task(self, dest=()):
+        from concurrent.futures import ThreadPoolExecutor
+
+        if self.searching or self.proc:
+            return
+        self.searching = True
+        self.search_epoch += 1
+        epoch = self.search_epoch
+        self.select.configure(state="disabled")
+        self.start.configure(state="disabled")
+        self.status.set(
+            "Reserving a seat…"
+            if dest
+            else (
+                "Looking for games on Epic…"
+                if (PROFILES / "Epic" / epic_sdk.DLL).is_file()
+                else "Setting up Epic and checking for games…"
+            )
+        )
+        pool = ThreadPoolExecutor(max_workers=1)
+        job = pool.submit(epic_rooms.query, PROFILES, __file__, FLAGS, dest)
+        pool.shutdown(wait=False)
+
+        def finish():
+            if not job.done():
+                self.root.after(120, finish)
+                return
+            self.searching = False
+            if self.proc:
+                return
+            if self.search_epoch != epoch:
+                self.refresh()
+                return
+            self.select.configure(state="normal")
+            try:
+                result = job.result()
+                if dest:
+                    slot, code = result
+                    if slot not in (2, 3, 4) or epic_pipe.parse(code)[0] != dest[0]:
+                        raise ValueError("Invalid host response")
+                    self.slot.set(str(slot))
+                    self.code.set(code)
+                    self.start.configure(state="normal")
+                    self.begin(reserved=True)
+                    return
+                chosen = self.games.curselection()
+                selected = self.rooms[chosen[0]] if chosen and self.rooms else None
+                self.rooms = result
+                self.games.delete(0, tk.END)
+                for name, owner, room in result:
+                    self.games.insert(
+                        tk.END, f"  {name}     •     {owner[-6:].upper()}"
+                    )
+                if result:
+                    if selected in result:
+                        self.games.selection_set(result.index(selected))
+                    elif selected is None and len(result) == 1:
+                        self.games.selection_set(0)
+                    self.start.configure(state="normal")
+                self.status.set(
+                    "Select a game and click Join game."
+                    if result
+                    else "No public games yet. This list refreshes automatically."
+                )
+            except Exception as exc:
+                self.status.set(str(exc))
+                if self.rooms:
+                    self.start.configure(state="normal")
+                return
+            self.root.after(
+                15000 if result else 6000,
+                lambda: self.refresh() if self.search_epoch == epoch else None,
+            )
+
+        finish()
+
+    def refresh(self):
+        if self.public and self.mode.get() == "Join" and not self.proc:
+            self.room_task()
 
     def resume(self):
         if self.proc:
@@ -808,7 +990,11 @@ class Launcher:
         self.status.set(
             f"World {self.world} selected. Share the new invitation and host LAN address privately."
         )
-        if self.online:
+        if self.public:
+            self.status.set(
+                "Ready to host. Players will find your game by name in Join."
+            )
+        elif self.online:
             self.status.set(
                 "Start hosting, then copy your private Epic invitation. Epic Connect uses a device identity."
             )
@@ -889,8 +1075,11 @@ class Launcher:
         except Exception as e:
             self.status.set(str(e))
 
-    def begin(self):
+    def begin(self, reserved=False):
         if self.proc:
+            return
+        if self.searching and self.online:
+            self.status.set("Finishing the Epic search. Try again in a moment.")
             return
         try:
             if running():
@@ -904,10 +1093,29 @@ class Launcher:
             if self.player == 1 and not self.source:
                 raise ValueError("Choose a world first.")
             if self.online:
-                if not (PROFILES / "Epic/client.dat").exists():
+                if (
+                    not epic_sdk.bundled().is_file()
+                    and not (PROFILES / "Epic/client.dat").exists()
+                ):
                     self.epic_setup()
                     return
-                epic_session.verify(PROFILES / "Epic")
+                if not epic_sdk.bundled().is_file():
+                    epic_session.verify(PROFILES / "Epic")
+                self.session_title = ""
+                if self.public:
+                    if self.player == 1:
+                        self.session_title = self.room_name.get().strip()
+                        epic_rooms.identifier(self.session_title)
+                    elif not reserved:
+                        choice = self.games.curselection()
+                        if not choice:
+                            raise ValueError("Select an available game first.")
+                        name, owner, room = self.rooms[choice[0]]
+                        self.room_name.set(name)
+                        self.room_task((owner, room))
+                        return
+                    else:
+                        self.session_title = self.room_name.get()
                 if self.player == 1:
                     addr = None
                     world, key = self.code.get().split("-")
@@ -946,12 +1154,16 @@ class Launcher:
                 __file__,
                 FLAGS,
                 migrate=self.migrate,
+                title=getattr(self, "session_title", ""),
             )
         else:
             self.proc = start_bridge(
                 self.player, addr, self.channel, self.folder, self.key, self.migrate
             )
         self.prompt.configure(state="disabled")
+        if getattr(self, "public", False):
+            self.name_input.configure(state="disabled")
+            self.select.configure(state="disabled")
         self.moving = None
         self.probe = None
         self.start.configure(state="disabled")
@@ -1037,6 +1249,16 @@ class Launcher:
             self.seat.configure(state="disabled")
             self.quick.configure(state="normal", text="Resume latest")
             self.start.configure(text="Install and host")
+            if getattr(self, "public", False):
+                self.join_panel.grid_remove()
+                self.host_panel.grid(
+                    row=4, column=0, columnspan=3, rowspan=4, sticky="nsew", pady=6
+                )
+                self.select.configure(text="Select save…", command=self.pick)
+                self.start.configure(text="Host public game")
+                self.warning.set(
+                    "Anyone can join this public game and receive a world copy."
+                )
         self.key = key
         self.addr.set("Epic handles routing" if self.online else addr)
         if self.online and self.player == 1:
@@ -1049,11 +1271,21 @@ class Launcher:
         try:
             self.open_session(addr)
         except Exception:
-            self.proc = None
-            self.start.configure(state="normal")
-            self.prompt.configure(state="normal")
+            self.unlock()
             raise
         return True
+
+    def unlock(self):
+        self.proc = None
+        self.start.configure(state="normal")
+        self.prompt.configure(state="normal")
+        if getattr(self, "public", False):
+            self.name_input.configure(state="normal")
+            self.select.configure(state="normal")
+            if self.mode.get() == "Join":
+                self.root.after(5000, self.refresh)
+            else:
+                self.code.set(self.world + "-" + secrets.token_hex(32))
 
     def watch(self):
         if not self.proc:
@@ -1065,9 +1297,7 @@ class Launcher:
                 self.root.after(1000, self.watch)
                 return
             if self.proc.poll() is not None:
-                self.proc = None
-                self.start.configure(state="normal")
-                self.prompt.configure(state="normal")
+                self.unlock()
                 if self.online and not (self.channel / "retired").exists():
                     error = self.channel / "epic.error"
                     self.status.set(
@@ -1082,7 +1312,11 @@ class Launcher:
                 )
                 return
             persist(self.folder, self.channel)
-            if not self.launched and (self.channel / "ready").exists():
+            if (
+                not self.launched
+                and (self.channel / "ready").exists()
+                and (not self.online or (self.channel / "epic.user").exists())
+            ):
                 if running():
                     raise RuntimeError("Exit the active Voyage session first.")
                 launch(self.steam, self.folder, self.player)
@@ -1092,9 +1326,13 @@ class Launcher:
                 )
             elif not self.launched and time.monotonic() - self.waiting > 12:
                 self.status.set(
-                    "Waiting for Epic Connect or the host. Check the invitation and seat."
-                    if self.online
-                    else "Still waiting. Check the invitation and address, and choose a free seat. Stop the bridge to make changes."
+                    "Waiting for Epic Connect or the public game…"
+                    if getattr(self, "public", False)
+                    else (
+                        "Waiting for Epic Connect or the host. Check the invitation and seat."
+                        if self.online
+                        else "Still waiting. Check the invitation and address, and choose a free seat. Stop the bridge to make changes."
+                    )
                 )
             elif self.launched:
                 if running():
@@ -1114,14 +1352,12 @@ class Launcher:
                 return False
             (self.channel / "stop").touch()
             try:
-                self.proc.wait(timeout=3)
+                self.proc.wait(timeout=9)
             except subprocess.TimeoutExpired:
                 self.status.set("Waiting for bridge shutdown.")
                 return False
-            self.proc = None
+            self.unlock()
             persist(self.folder, self.channel)
-            self.start.configure(state="normal")
-            self.prompt.configure(state="normal")
             self.status.set("Bridge stopped. Checkpoints are in your profile.")
         return True
 
@@ -1161,7 +1397,9 @@ def self_test():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] in (["--epic-worker"], ["--epic-probe"]):
+    if sys.argv[1:2] == ["--rooms"]:
+        epic_rooms.query_worker(PROFILES / "Epic", sys.argv[2:])
+    elif sys.argv[1:2] in (["--epic-worker"], ["--epic-probe"]):
         epic_session.worker(
             BRIDGE,
             PROFILES,

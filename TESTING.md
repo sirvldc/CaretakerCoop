@@ -9,6 +9,7 @@ python -m pip install lupa==2.8 pyinstaller==6.22.3
 cargo build --locked --release
 cargo test --locked
 python tests/test_project.py
+python tests/rooms.py
 python tests/lan.py target/release/caretaker-coop.exe
 python tests/outage.py target/release/caretaker-coop.exe
 python tests/crew_lan.py target/release/caretaker-coop.exe
@@ -19,6 +20,14 @@ python tools/package.py
 ```
 
 Place the distribution's `ue.zip` next to `launcher.py` for offline loader tests. Otherwise the launcher downloads the pinned archive from the official GitHub release. Cargo and pip need their dependencies cached for offline operation. The packaging script gathers dependency notices from the local Cargo registry and Python environment, creates portable folder and single-file PyInstaller builds, runs each headless `--self-test`, embeds matching source and verifies the output ZIP. Compare `Get-FileHash .\dist\CaretakerCoop-Windows-x64.exe` with `dist/SHA256SUMS.txt`.
+
+The ordinary build is for developers. See [EPIC.md](EPIC.md) for the distribution build and opt-in online commands.
+
+## Public games in 0.4.0 on 2026-12-17
+
+The Windows EXE used a temporary launcher profile without client.dat. It downloaded and verified the runtime, signed in, found the Ubuntu listing and reserved seat 2. Two real bridges exchanged a generated 262,148-byte world and sent messages both ways over Epic. The listing disappeared after shutdown. The Windows worker also published a game. The desktop Join view showed the Ubuntu test listing on automatic refresh.
+
+In a separate test, the Ubuntu transport stopped without a handoff. The packaged Windows backup promoted, rotated the key and restored the matching world. Ubuntu found the same public name under the new owner, reconnected with the rotated session details and sent a message. The online public tests used generated data with the game closed. The earlier Steam test below used a private session. Two physical PCs and four live players have not been verified.
 
 ## Local checks on 2026-12-17
 

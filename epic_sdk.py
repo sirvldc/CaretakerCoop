@@ -174,7 +174,16 @@ def save_settings(folder, data):
     temp.replace(folder / "client.dat")
 
 
+def bundled():
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
+    if getattr(sys, "frozen", False) and not (base / "player.cfg").is_file():
+        base = Path(sys.executable).parent
+    return base / "player.cfg"
+
+
 def settings(path):
+    if bundled().is_file():
+        return validate(json.loads(bundled().read_bytes()))
     if not path.is_file():
         raise ValueError(
             "Epic client settings missing. Set up CaretakerCoop in the Epic Developer Portal first."
@@ -256,6 +265,7 @@ class Radio:
         self.platform = self.notifications = self.expire = None
         self.established = None
         self.relay_peers = set()
+        self.entry = self.entry_notify = self.rooms = None
         self.callbacks = []
         self.remote_ids = {}
         self.renew = False
@@ -265,7 +275,7 @@ class Radio:
     def initialize(self):
         checked(
             self.sdk.Initialize(
-                ref(Init(5, None, None, None, b"CaretakerCoop", b"0.3.0"))
+                ref(Init(5, None, None, None, b"CaretakerCoop", b"0.4.0"))
             ),
             "initialize",
         )
@@ -361,15 +371,16 @@ class Radio:
         def incoming(ptr):
             try:
                 request = ptr.contents
-                if (
-                    request.local != self.local
-                    or not request.socket
-                    or request.socket.contents.name != self.socket.name
+                if request.local != self.local or not request.socket:
+                    return
+                name = request.socket.contents.name
+                if name != self.socket.name and (
+                    not self.entry or name != self.entry.name
                 ):
                     return
                 if self.allowed and self.name(request.remote) != self.allowed:
                     return
-                opts = Accept(1, self.local, request.remote, c.pointer(self.socket))
+                opts = Accept(1, self.local, request.remote, request.socket)
                 checked(
                     self.sdk.P2P_AcceptConnection(self.p2p, ref(opts)), "accept peer"
                 )
@@ -380,8 +391,9 @@ class Radio:
             self.connect, ref(I(1)), None, self.callback(I, renewed)
         )
         opts = Notify(1, self.local, c.pointer(self.socket))
+        self.incoming = self.callback(Request, incoming)
         self.notifications = self.sdk.P2P_AddNotifyPeerConnectionRequest(
-            self.p2p, ref(opts), None, self.callback(Request, incoming)
+            self.p2p, ref(opts), None, self.incoming
         )
         self.established = self.sdk.P2P_AddNotifyPeerConnectionEstablished(
             self.p2p, ref(opts), None, self.callback(Established, established)
@@ -407,7 +419,22 @@ class Radio:
             if self.login(False) != self.local:
                 raise RuntimeError("Epic identity changed")
 
-    def send(self, peer, data):
+    def publish(self, title, world, key, channel):
+        import epic_rooms
+
+        self.rooms = epic_rooms.Directory(self)
+        room = self.rooms.advertise(title)
+        self.seats = epic_rooms.Seats(world, key, channel)
+        self.entry = Sock(1, socket_name(epic_rooms.entry_key(room)).encode())
+        opts = Notify(1, self.local, c.pointer(self.entry))
+        self.entry_notify = self.sdk.P2P_AddNotifyPeerConnectionRequest(
+            self.p2p, ref(opts), None, self.incoming
+        )
+        if not self.entry_notify:
+            raise RuntimeError("Lobby connection setup failed")
+        return room
+
+    def send(self, peer, data, entry=False):
         if not 0 < len(data) <= 1170:
             raise ValueError("Invalid Epic packet length")
         if peer not in self.remote_ids:
@@ -420,7 +447,7 @@ class Radio:
             3,
             self.local,
             self.remote_ids[peer],
-            c.pointer(self.socket),
+            c.pointer(self.entry if entry else self.socket),
             0,
             len(data),
             c.cast(buf, P),
@@ -448,11 +475,27 @@ class Radio:
         if code == 18:
             return None
         checked(code, "receive")
+        if self.entry and sock.name == self.entry.name and channel.value == 0:
+            uid = self.name(peer)
+            answer = self.seats.answer(uid, self.buffer.raw[: n.value])
+            if answer:
+                self.send(uid, answer, entry=True)
+            return None
         if sock.name != self.socket.name or channel.value != 0:
             return None
         return self.name(peer), self.buffer.raw[: n.value]
 
     def close(self):
+        if self.entry_notify:
+            self.sdk.P2P_RemoveNotifyPeerConnectionRequest(self.p2p, self.entry_notify)
+            self.sdk.P2P_CloseConnections(
+                self.p2p, ref(Notify(1, self.local, c.pointer(self.entry)))
+            )
+        if self.rooms:
+            try:
+                self.rooms.close()
+            except (RuntimeError, TimeoutError):
+                pass
         if self.established:
             self.sdk.P2P_RemoveNotifyPeerConnectionEstablished(
                 self.p2p, self.established

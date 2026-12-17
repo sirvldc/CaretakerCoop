@@ -1299,7 +1299,7 @@ local function applyCable(cable, key, sockA, sockB, class, maxLen, len)
         if loose and copies[tostring(localId)] and (sockA == "-") ~= (sockB == "-") then
             local side = sockA == "-" and "SphereA" or "SphereB"
             if loose.held then
-                follow[key] = follow[key] or { path = pathOf(cable), side = side, back = loose.back }
+                follow[key] = { path = pathOf(cable), side = side, back = loose.back, sender = net.sender }
             elseif follow[key] or loose.pos then
                 follow[key] = nil
                 if loose.pos then pcall(function() cable[side]:K2_SetWorldLocation(loose.pos, false, {}, true) end) end
@@ -1374,7 +1374,7 @@ local function applyCable(cable, key, sockA, sockB, class, maxLen, len)
     if not held then hand = loose.pos end
     follow[key] = nil
     if held and copies[tostring(localId)] and (sockA == "-") ~= (sockB == "-") then
-        follow[key] = { path = pathOf(cable), side = sockA == "-" and "SphereA" or "SphereB", back = loose and loose.back }
+        follow[key] = { path = pathOf(cable), side = sockA == "-" and "SphereA" or "SphereB", back = loose and loose.back, sender = net.sender }
     end
     for _, side in ipairs({ { sockA, hereA, cable.SphereA }, { sockB, hereB, cable.SphereB } }) do
         local want, have, sphere = side[1], side[2], side[3]
@@ -2367,7 +2367,8 @@ function FZ.followEnds()
     for key, f in pairs(follow) do
         local okF = pcall(function()
             local c = StaticFindObject(f.path)
-            local puppet = puppetOf()
+            local peer = f.sender and require("crew").peers[f.sender]
+            local puppet = peer and peer.actor or (not f.sender and puppetOf())
             if not (c and c:IsValid()) then follow[key] = nil return end
             if not (puppet and puppet:IsValid()) then return end
             -- The plugged end in the vehicle this player flies: the end pinned to
@@ -2383,7 +2384,7 @@ function FZ.followEnds()
             if f.back then
                 hand = anim.mesh(puppet):GetSocketLocation(FName("PowerSocket"))
             else
-                hand = okG and gear.weaponSocketPoint(puppet)
+                hand = peer and peer.gear.weaponSocketPoint(puppet) or (okG and gear.weaponSocketPoint(puppet))
             end
             if not hand then
                 hand = puppet:K2_GetActorLocation()

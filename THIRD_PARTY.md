@@ -1,10 +1,10 @@
 # Credits and licenses
 
-CaretakerCoop 0.2.0 is a modified GPL-3.0-only project. The distribution includes the [GNU GPL version 3](LICENSE) and `source.zip` with the Rust, Python and Lua source, build scripts, dependency lockfile and tests. Retain the license, credits and corresponding source when redistributing this build. No warranty is provided.
+CaretakerCoop 0.4.4 is a modified GPL-3.0-only project. The distribution includes the [GNU GPL version 3](LICENSE) and `source.zip` with the Rust, Python and Lua source, build scripts, dependency lockfile and tests. Retain the license, credits and corresponding source when redistributing this build. No warranty is provided.
 
 ## Gameplay integration
 
-Copyright (c) 2026 Bemno. [Caretakers Multiplayer 0.2.63](https://github.com/Bemno/Caretakers-Multiplayer/tree/826523957baff90fe8eda2134dccc46dbfb0f9e8) is the upstream GPLv3 mod. Upstream credits include meigrafd and Vxlancity. On 2026-12-16 CaretakerCoop adapted upstream Lua modules for four seats, player-specific inventory and animation, boat ownership, event routing, world synchronization and isolated save profiles. `crew.lua` and `session.lua` integrate parts of the upstream character and module setup. The entry point, file bridge, Rust networking, installer, launcher and tests are specific to this project. The upstream native extension, network service, updater and installer are excluded.
+Copyright (c) 2026 Bemno. [Caretakers Multiplayer 0.2.63](https://github.com/Bemno/Caretakers-Multiplayer/tree/826523957baff90fe8eda2134dccc46dbfb0f9e8) is the upstream GPLv3 mod. Upstream credits include meigrafd and Vxlancity. On 2026-12-16 CaretakerCoop adapted upstream Lua modules for four seats, player-specific inventory and animation, boat ownership, event routing, world synchronization and isolated save profiles. `crew.lua` and `session.lua` integrate parts of the upstream character and module setup. On 2026-12-17 CaretakerCoop adapted upstream `gear.lua` for per-seat held equipment and cable endpoints, with mesh and transform checks. The entry point, file bridge, Rust networking, installer, launcher and tests are specific to this project. The upstream native extension, network service, updater and installer are excluded.
 
 The [NotTheLastCaretaker](https://github.com/MrSkelee/NotTheLastCaretaker/tree/e1e1fc44b6d0b5c7b8ba7fc762c301a58abafca6) and [VoyageCoop](https://github.com/Bentlybro/VoyageCoop/tree/3f4adecf98ef66edfde6e2da25982145cab649ac) MIT projects were reviewed as references.
 

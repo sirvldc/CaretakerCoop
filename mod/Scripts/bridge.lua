@@ -3,6 +3,14 @@ local path,seq,queue,bytes=nil,0,{},0
 function M.init(profile)
     M.slot=tonumber(profile:match("([1-4])$"))
     path="ue4ss/Mods/CaretakerCoop/io/"..profile.."/"
+    local f=io.open(path.."nickname.txt","rb")
+    local name=f and f:read(16)
+    if f then f:close() end
+    M.nickname=name and name:match("^[%w_ %-]+$") or nil
+end
+function M.stats(lines)
+    local f=io.open(path.."crew.status","wb")
+    if f then f:write(table.concat(lines,"\n")) f:close() end
 end
 function M.status(slots,problem)
     local f=io.open(path.."game.status","wb")

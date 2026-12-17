@@ -1,12 +1,16 @@
-# Online games in CaretakerCoop 0.4.3
+# Online games in CaretakerCoop 0.4.4
 
 ## Players
 
-Use the [Windows release](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.3) on each PC. **Online** and **Public** are enabled by default. See [Host and Join](README.md#play-over-the-internet) for instructions. There are no configuration fields to fill in. Epic Connect authenticates a device user automatically. Two launchers under one Windows account may reuse the same identity.
+Use the [Windows release](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.4) on each PC. **Online** and **Public** are enabled by default. See [Host and Join](README.md#play-over-the-internet) for instructions. There are no configuration fields to fill in. Epic Connect authenticates a device user automatically. Two launchers under one Windows account may reuse the same identity.
 
 On first use the launcher downloads Epic's Windows runtime, its license and notices to `%LOCALAPPDATA%\CaretakerCoop\Epic`. It checks each file against a pinned SHA-256 digest. The x64 SDK version is 1.20.1.3. If setup fails, check internet access and retry. Never disable security software to install a mod.
 
 The directory uses [public EOS lobbies](https://dev.epicgames.com/docs/epic-online-services/multiplayer/lobbies-and-sessions/security-considerations?lang=en-US) to show up to 100 compatible results. The listing contains a game name, random identifier and Epic owner identity. It does not contain the world file or session key. Guests request a seat over Epic P2P, then receive the world through the game connection. Public hosting permits strangers to do this. Turn off **Public** for trusted groups. Both modes use forced Epic relays with local loopback connections to the Rust bridge.
+
+### Crew display
+
+Your optional display name is shared with the other seats after you join. Epic does not verify this name. Use up to 16 ASCII letters, numbers, spaces, underscores or hyphens. Public discovery separates 0.4.4 from older protocol versions.
 
 ## Recovery
 

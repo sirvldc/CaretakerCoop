@@ -120,6 +120,7 @@ function S.start(profile,role,printer)
     local function key() return profile end
     inv.init(log,pc,{role=function() return role end,guestKey=key,guestNameKey=function() end,home=key,ownOrigin=function() end},profile,w.props)
     crew.init(slot,log,pc,w.boxes,summon)
+    w.props.ignoreActor=w.boxes.skip
     for _,name in ipairs({"npc","props","vehicles","power"}) do
         w.boat.addFrame(function() run(name.." frame",w[name].frame) end)
     end
@@ -132,11 +133,18 @@ end
 local function save()
     for _,sub in ipairs(FindAllOf("VoyageGameStateSubsystem") or {}) do
         if sub:IsValid() and not sub:HasPendingSaveGame() then
+            world.props.checkpoint()
             local ok=sub:RequestSaveGame("CC_Checkpoint")
             log("checkpoint request %s",tostring(ok))
             if ok then nextSave=now()+60 return end
         end
     end
+end
+function S.fast()
+    if quitting then return end
+    net.read(receive,log)
+    run("movement",crew.fast)
+    net.flush()
 end
 function S.tick()
     if quitting then return end
@@ -157,7 +165,6 @@ function S.tick()
             end
         end
     end
-    net.read(receive,log)
     local w=world
     run("players",crew.tick)
     run("inventory",inv.tick,now())

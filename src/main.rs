@@ -1,3 +1,5 @@
+#[cfg(windows)]
+mod mailbox;
 mod resume;
 mod succession;
 mod wire;
@@ -25,6 +27,8 @@ fn routed(src: u8, dst: u8, line: &str) -> bool {
         return false;
     }
     match line.split('|').next().unwrap_or_default() {
+        "ping" | "pong" => dst != 0,
+        "boxshort" => src == 1 && dst != 0,
         "pinv" | "pinvd" | "give" | "needmat" | "givemat" => dst != 0,
         "boxq" | "boxd" | "chargeback" | "npcdone" | "npchit" | "swg" | "swk" | "swe" => dst == 1,
         "npcbite" | "swa" => src == 1 && dst != 0,
@@ -200,6 +204,8 @@ impl Hub {
     }
     fn event(&mut self, event: Event) -> Result<()> {
         let (id, token, buf) = match event {
+            #[cfg(windows)]
+            Event::Mailbox => return Ok(()),
             Event::Connect(id, token, tx, ip) => {
                 if self.peers.contains_key(&id) {
                     eprintln!("Slot {id} already active");
@@ -444,6 +450,8 @@ fn main() -> Result<()> {
         succession,
     };
     let (tx, rx) = mpsc::sync_channel(1024);
+    #[cfg(windows)]
+    mailbox::watch(&dir, tx.clone());
     listen(me, args[1].parse()?, psk, tx)?;
     if me == 1 {
         atomic(&dir.join("ready"), b"host")?
@@ -486,7 +494,10 @@ fn main() -> Result<()> {
         if stopping {
             break;
         }
-        thread::sleep(Duration::from_millis(6));
+        // Wake on a wire frame or mailbox rename. Timeout covers missed notifications.
+        if let Ok(event) = rx.recv_timeout(Duration::from_millis(3)) {
+            hub.event(event)?
+        }
     }
     Ok(())
 }
@@ -526,6 +537,11 @@ mod tests {
             assert!(routed(2, 3, line));
             assert!(!routed(2, 2, line));
         }
+        assert!(routed(2, 3, "ping|1|20"));
+        assert!(!routed(2, 0, "pong|1|20"));
+        assert!(!routed(2, 3, "boxshort|1|x"));
+        assert!(!routed(1, 0, "boxshort|1|x"));
+        assert!(routed(1, 3, "boxshort|1|x"));
         assert!(routed(2, 1, "boxd|1|x"));
         assert!(!routed(2, 3, "boxd|1|x"));
         assert!(!routed(2, 0, "boxs|1|x"));

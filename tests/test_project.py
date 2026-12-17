@@ -232,6 +232,33 @@ class Gameplay(unittest.TestCase):
                 self.lua.globals().regression = case
                 self.lua.execute((ROOT / "tests/gameplay.lua").read_text())
 
+    def test_crew_rows(self):
+        with tempfile.TemporaryDirectory() as td:
+            io = Path(td)
+            (io / "network.status").write_text("2,3,4")
+            stats = io / "crew.status"
+            stats.write_text("2|Mate|36|9|22|10\n3|Old|5|6|7|3600\n4|Bad|data")
+            now = stats.stat().st_mtime
+            rows = l.crew_rows(io, 1, "Skipper", now)
+            self.assertEqual(rows[0][0], "Skipper")
+            self.assertIn("36 ms ping", rows[1][2])
+            self.assertIn("22 updates/s", rows[1][1])
+            self.assertEqual(rows[2][2], "Waiting for movement")
+            self.assertEqual(rows[3][2], "Waiting for world")
+            self.assertEqual(l.crew_rows(io, 1, "", now+6)[1][0], "Open seat")
+
+    def test_compass(self):
+        self.lua.execute("""
+            local b=require("hud").bearing
+            local a={X=0,Y=0,Z=0}
+            assert(b(a,{X=0,Y=300,Z=400},0)=="Right 90 deg   5m  +4m")
+            assert(b(a,{X=-100,Y=0,Z=0},-179)=="Ahead   1m")
+            assert(b(a,{X=0,Y=-100,Z=0},90)=="Behind   1m")
+        """)
+
+    def test_scrap(self):
+        self.lua.execute((ROOT / "tests/scrap.lua").read_text())
+
     def test_world_handlers(self):
         self.lua.execute((ROOT / "tests/gameplay.lua").read_text())
 

@@ -535,7 +535,7 @@ end
 
 -- The follower plays the sender's motion back a little late, between two
 -- known states stamped with the sender's clock, so arrival jitter never shows.
-local RENDER_DELAY = 0.12
+local RENDER_DELAY = 0.075
 local clockOffset = {}     -- key -> local time minus sender time (smallest seen)
 
 -- A game that hitches loses time on its clock, so the real offset grows and

@@ -1,23 +1,26 @@
-# CaretakerCoop 0.4.3
+# CaretakerCoop 0.4.4
 
-[**Download the Windows launcher**](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.3/CaretakerCoop-Windows-x64.exe) · [Release files and checksums](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.3) · [Report a bug](https://github.com/sirvldc/CaretakerCoop/issues)
+[**Download the Windows launcher**](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.4/CaretakerCoop-Windows-x64.exe) · [Release files and checksums](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.4) · [Report a bug](https://github.com/sirvldc/CaretakerCoop/issues)
 
 Play with up to three friends online or on a trusted LAN. The launcher includes the Rust networking bridge, Lua mod and UE4SS. No Python, Rust or separate mod loader installation is required. This experimental Windows executable has no Authenticode certificate. Keep your security protections enabled and use a disposable world.
 
 **Experimental four-seat build for The Last Caretaker on Windows x64.** This unofficial mod targets Steam app 1783560, build 27024100, game 0.11.0.655540, Unreal Engine 5.8.2. The launcher checks the Steam build before installation. Read [the test record](TESTING.md) before trusting a world to this build. A full multi-PC playthrough is still outstanding.
 
-## Playing together on 0.4.3
+## Playing together on 0.4.4
 
-Reopen the launcher on every PC before joining. **0.4.2 updates automatically.** Online discovery separates older builds because construction transfers and inventory acknowledgements have changed. Use the same version on LAN too.
+Reopen the launcher on every PC before joining. **0.4.2 and 0.4.3 update automatically.** Online discovery separates older builds because the gear, physics and withdrawal messages have changed. Use the same version on LAN too.
 
+- Enter an optional display name before hosting or joining. **F7** toggles the crew compass. It shows each teammate's direction relative to the camera, distance and elevation. The launcher shows seat, name, role, movement updates per second, ping and jitter. Ping includes both games and the network. A linked player may still be loading.
+- Remote players mirror supported equipped tools and cable ends. Their capsules block pawns and physics bodies. Fast throws use local gravity and collision before the landing is synchronized. Contact can still differ between machines.
+- Checkpoint and respawn guards filter temporary removals. During a session the mod rechecks matching anonymous loot crates close to their scrap position. This history is bounded and clears on a world restart.
 - Every 15 seconds players share completed quests and confirmed steps on active quests. A delayed quest waits for the local journal.
-- Crate and backpack edits wait for a receipt. A refresh arriving between polls preserves the player's change. Avoid racing for the last item or quitting during transfers.
+- Crate and backpack edits wait for a receipt. A refresh arriving between polls preserves the player's change. The host corrects a contested withdrawal when the surplus is still identifiable in the guest backpack. Wait for the count to settle before spending, moving or dropping those items.
 - A driver keeps control when another seat sends a competing pose. A disconnected driver releases the helm. Give the boat a moment to settle before taking over.
 - For shared construction, stay within 15 metres of the blueprint. If a helper has no parts, the builder tries another nearby teammate. Each request accepts one matching reply.
 
 ## Automatic updates
 
-**Using 0.4.1 or earlier?** Download 0.4.3 once. Keep opening that EXE or the extracted portable launcher. Both official builds check this project's GitHub releases at startup, including prereleases with a signed update manifest. No GitHub login is needed. The version shown in the launcher is the version actually running.
+**Using 0.4.1 or earlier?** Download 0.4.4 once. Keep opening that EXE or the extracted portable launcher. Both official builds check this project's GitHub releases at startup, including prereleases with a signed update manifest. No GitHub login is needed. The version shown in the launcher is the version actually running.
 
 When an update is available, the launcher downloads it, verifies its signature and SHA-256 digest, runs a local self-test and opens the new version automatically. Active games and networking workers never start the updater. If the check or download fails, the launcher uses the last verified local copy or the original installation. Try again by reopening the launcher.
 
@@ -27,7 +30,7 @@ Updates live in `%LOCALAPPDATA%\CaretakerCoop\Updates`. The original EXE or ZIP 
 
 ## Play over the internet
 
-1. With Voyage closed, each player runs the [Windows launcher](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.3/CaretakerCoop-Windows-x64.exe). Leave **Online** and **Public** checked. The launcher downloads and verifies the [Epic runtime](EPIC.md) on first use and signs in with a device identity. No Developer Portal setup, password, invite code or port forwarding is required.
+1. With Voyage closed, each player runs the [Windows launcher](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.4/CaretakerCoop-Windows-x64.exe). Leave **Online** and **Public** checked. The launcher downloads and verifies the [Epic runtime](EPIC.md) on first use and signs in with a device identity. No Developer Portal setup, password, invite code or port forwarding is required.
 2. **Host** selects a disposable world save, enters a recognizable game name and clicks **Host public game**. Avoid account files. Anyone who finds the listing can join, receive a copy of the world including its metadata and change shared state. Leave personal information out of game names.
 3. **Join** automatically searches for games. Select your host and click **Join game**. The host assigns a seat. If the game is new, give Epic a few seconds or click **Refresh**. A full or offline game can remain listed temporarily. Only load worlds from hosts you trust. Names are not unique.
 4. Review the game's mod notice and leave the launcher running. Keep **Auto migration** enabled for checkpoint recovery. A promoted guest hosts publicly under the same game name with a new owner ID. The game restarts and unsaved changes can be lost.
@@ -40,7 +43,7 @@ For a **private session**, turn off **Public** on all PCs. Host, copy the invita
 2. Turn off **Online** on each launcher. On the host, select **Host → Select save…** and choose a disposable world `.sav` from the numeric Steam ID folder under `%LOCALAPPDATA%\Voyage\Saved\SaveGames`. Avoid Account files. The launcher copies the selected world into its own profile. The save limit is 32 MiB.
 3. Check the detected LAN IPv4 address and click **Install and host**. Use **Copy** to share the invitation privately. Assign each guest a different seat number from 2 through 4. The host is seat 1. If your PC has several interfaces, select the right address manually or use `0.0.0.0` for all interfaces and share the LAN address separately.
 4. Guests select **Join → Paste**, enter the host's LAN address if the field is still blank, select their assigned seat and click **Install and join**. The guest waits for a verified copy of the host world before starting Steam. Everyone should review the game's mod notice and leave the launcher running. The mod loads the co-op world automatically once the menu is available.
-5. Check the launcher for all expected seats. Stay close together in a loaded area for initial testing. If someone disconnects, pause interactions until everyone reconnects. Avoid simultaneous withdrawals from the same container while testing.
+5. Check the launcher for all expected seats. Stay close together in a loaded area for initial testing. If someone disconnects, pause interactions until everyone reconnects. A disconnected player or early use of a disputed item can still leave different counts.
 
 Use a trusted private network with TCP 47836 reachable on the host. LAN mode uses direct connections and leaves your firewall settings unchanged. Keep the invitation private. Anyone with it can try to join an open seat and receive a copy of the host save, including its embedded metadata. The shared secret authenticates the group. Participants can change shared game state. Do not expose the port publicly or accept files from untrusted hosts.
 

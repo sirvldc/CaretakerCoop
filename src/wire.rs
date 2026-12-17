@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex};
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub type Tx = SyncSender<Arc<Vec<u8>>>;
 pub enum Event {
+    #[cfg(windows)]
+    Mailbox,
     Connect(u8, u64, Tx, std::net::IpAddr),
     Data(u8, u64, Vec<u8>),
     Closed(u8, u64),

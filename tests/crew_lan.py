@@ -104,8 +104,72 @@ def run():
         )
     )
     assert all(v.snapshot()[1] == 8 for v in players.values())
+    # Stream a moving hull with a turn. A third player should not be
+    # able to interrupt the driver while the helm is occupied.
+    for sample in range(101):
+        players[2].emit(
+            "boat",
+            "boat1",
+            5000 + 100 * sample,
+            9000,
+            sample % 3,
+            0,
+            sample * 0.9,
+            0,
+            1000,
+            0,
+            0,
+            9,
+            0,
+            1,
+            1 + sample * 0.1,
+            0.8,
+            0.25,
+            0,
+            "",
+        )
+        wait(
+            lambda: all(
+                v.hull() and v.hull()[0] == 5000 + 100 * sample
+                for i, v in players.items()
+                if i != 2
+            )
+        )
+        if sample == 50:
+            players[4].emit(
+                "boat", "boat1", 0, 2000, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 6, 0, 0, 0, ""
+            )
+    for i, v in players.items():
+        if i != 2:
+            assert v.hull() == (15000, 9000, 90, 1000, 0.8, 0.25, True, False)
+            assert v.snapshot()[4] == 2
+    print(
+        "PASS 100 m simulated sailing, 90 degree turn, busy helm and bounded hull history"
+    )
     players[3].emit("fabx", "22", "all", 0)
     wait(lambda: all(v.snapshot()[2] == 0 for v in players.values()))
+    # Both guests have already moved the same last stack into their packs
+    # before the host sees either edit. Existing five items must survive.
+    for v in players.values():
+        v.withdrawing()
+    players[2].take(8)
+    players[4].take(8)
+    wait(
+        lambda: sum(v.shortages for v in players.values()) == 1
+        and all(v.snapshot()[1] == 0 for v in players.values())
+    )
+    assert sorted(v.carried for v in players.values()) == [5, 5, 5, 13]
+    print("PASS simultaneous final-stack withdrawal conserved all 28 items")
+    players[1].edit(7)
+    wait(lambda: all(v.snapshot()[1] == 7 for v in players.values()))
+    players[2].take(5)
+    players[3].take(5)
+    wait(
+        lambda: sum(v.shortages for v in players.values()) == 2
+        and all(v.snapshot()[1] == 0 for v in players.values())
+    )
+    assert sum(v.carried for v in players.values()) == 35
+    print("PASS partial withdrawals granted only seven more items")
     # Both nearest helpers lack the part. Only the fourth seat can supply it.
     for i, n in ((2, 0), (3, 0), (4, 7), (1, 10)):
         players[i].construct(n)

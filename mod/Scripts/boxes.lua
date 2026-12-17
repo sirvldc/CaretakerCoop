@@ -14,7 +14,7 @@ local native = require("native")
 local INV_CLASS = "/Script/Voyage.VoyageBaseInventoryComponent"
 local RANGE = 1200
 local SCAN_EVERY = 2
-local POLL_EVERY = 0.5
+local POLL_EVERY = 0.25
 local ASK_AGAIN = 5
 
 local net, log, localPC, now, props, isHost
@@ -235,11 +235,61 @@ end
 
 -- Serialize each guest's edits to a given crate. Other guests' replies may
 -- arrive first. Their edits will also be included in our host acknowledgement.
+-- Keep the previous backpack sample. A shortage can only reverse the
+-- matching new stack increase, never items the player held before the edit.
+local lastPack
+local debits={}
+local function backpack()
+    local ok,inv=pcall(function() return localPC():GetInventoryComponent(1) end)
+    if ok and inv and inv:IsValid() then return inv end
+end
+
+local function credit(d)
+    if not lastPack then return end
+    local inv=backpack()
+    if not inv then return end
+    local c=counts(inv)
+    local result={}
+    for path,n in pairs(d) do
+        if n<0 then
+            local base=lastPack[path] or 0
+            local gain=math.min(-n,(c[path] or 0)-base)
+            if gain>0 then
+                result[path]={amount=gain,base=base}
+                lastPack[path]=base+gain
+            end
+        end
+    end
+    return result
+end
+
+local function shortage(msg)
+    local tag=msg[4]
+    local row=debits[tag]
+    if isHost or net.sender~=1 or not row or row.id~=msg[3] then return end
+    debits[tag]=nil
+    local inv=backpack()
+    if not inv then return end
+    local c=counts(inv)
+    local reverse={}
+    for path,n in pairs(decode(msg[5])) do
+        local claim=row.credit[path]
+        if claim and n>0 then
+            local amount=math.min(claim.amount,n,(c[path] or 0)-claim.base)
+            if amount>0 then reverse[path]=-amount end
+        end
+    end
+    local failed=apply(inv,reverse)
+    log("crate conflict %s corrected %s, unresolved %d",tag,encode(reverse),failed)
+end
+
 local requestId=0
 local function submit(id,k,d)
     requestId=requestId+1
     local tag=net.slot..":"..requestId
     if not net.send("boxd",props.wire(id),encode(d),tag) then return false end
+    local claim=credit(d)
+    if claim and next(claim) then debits[tag]={id=props.wire(id),credit=claim,at=now()} end
     k.waiting,k.asked=tag,now()
     return true
 end
@@ -342,7 +392,9 @@ function M.init(netModule, logFn, localPCFn, nowFn, propsModule, host)
 end
 
 function M.releaseSlot(id)
+    for _,k in pairs(known) do if k.seen then k.seen[id]=nil end end
     if id==1 then
+        debits={}
         for _,k in pairs(known) do
             k.seq,k.waiting,k.pending,k.asked=nil,nil,true,-100
         end
@@ -350,6 +402,7 @@ function M.releaseSlot(id)
 end
 
 function M.reset()
+    debits,lastPack={},nil
     candidates, known, lastScan, lastPoll, invCache = {}, {}, -100, -100, {}
     namedKept = {}
 end
@@ -361,6 +414,7 @@ function M.tick()
     if t - lastScan >= SCAN_EVERY then lastScan = t scan() end
     local pawn = localPC().Pawn
     if not (pawn and pawn:IsValid()) then return end
+    for tag,r in pairs(debits) do if t-r.at>15 then debits[tag]=nil end end
     local me = pawn:K2_GetActorLocation()
     for _, cand in ipairs(candidates) do
         local inv = StaticFindObject(cand.path)
@@ -376,10 +430,15 @@ function M.tick()
             end
         end
     end
+    if not isHost then
+        local pack=backpack()
+        if pack then lastPack=counts(pack) end
+    end
 end
 
 function M.handle(msg)
     local kind = msg[1]
+    if kind=="boxshort" then shortage(msg) return true end
     if kind ~= "boxs" and kind ~= "boxd" and kind ~= "boxq" and kind ~= "boxlid" then return false end
     local id = msg[3]
     local inv, owner = inventoryOf(id)
@@ -400,16 +459,37 @@ function M.handle(msg)
     elseif kind == "boxq" and isHost then
         sendFull(localId, inv, k, msg[4])
     elseif kind == "boxd" and isHost then
+        local tag=msg[5]
+        local who,serial=(tag or ""):match("^([234]):(%d+)$")
+        if net.sender and net.sender~=1 then
+            if tonumber(who)~=net.sender or #serial>14 then return true end
+            k.seen=k.seen or {}
+            if (k.seen[net.sender] or 0)>=tonumber(serial) then
+                sendFull(localId,inv,k,tag)
+                return true
+            end
+            k.seen[net.sender]=tonumber(serial)
+        end
         local d = decode(msg[4])
+        local before=counts(inv)
         -- The guest may have opened it first and spawned its own loot.
         pcall(function() owner.InitialLootSpawned = true end)
         local short = apply(inv, d)
+        if tag and net.sender and net.sender~=1 then
+            local after,missing=counts(inv),{}
+            for path,n in pairs(d) do
+                local taken=(before[path] or 0)-(after[path] or 0)
+                if n<0 and taken < -n then missing[path]=-n-math.max(0,taken) end
+            end
+            if next(missing) then net.to(net.sender,"boxshort",id,tag,encode(missing)) end
+        end
         log("lådor: gästen ändrade %s: %s%s", localId, msg[4] or "", short > 0 and (" (" .. short .. " fick inte plats)") or "")
         sendFull(localId, inv, k, msg[5])
     elseif kind == "boxs" and not isHost then
         local seq=tonumber(msg[2])
         if not seq or (k.seq and seq<=k.seq) then return true end
         if k.waiting and msg[5]~=k.waiting then return true end
+        if k.waiting then debits[k.waiting]=nil end
         k.seq,k.waiting=seq,nil
         local current=counts(inv)
         local target=decode(msg[4])

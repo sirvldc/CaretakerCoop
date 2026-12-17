@@ -184,6 +184,21 @@ if seat then
     build.init(link,nothing,clock,props,nothing,player)
     build.nearest=crew.nearest
     replies,received=0,0
+    carried,shortages=5,0
+    local pack=named("Pack",{
+        GetAllItems=function() return {item} end,
+        GetNumItems=function()return carried end,
+        RemoveItem=function(_,it,n)assert(it==item and n<=carried) carried=carried-n return n end
+    })
+    function withdrawing()
+        pc.GetInventoryComponent=function()return pack end
+        edit(0)
+    end
+    function take(n)
+        assert(counts>=n)
+        carried=carried+n
+        edit(-n)
+    end
     function edit(delta)
         counts=counts+delta
         time=time+1
@@ -191,6 +206,7 @@ if seat then
         link.flush()
     end
     function construct(initial)
+        pc.GetInventoryComponent=function()return inv end
         if initial then
             counts=initial
             for id,p in pairs(crew.peers) do
@@ -213,12 +229,28 @@ if seat then
             if m[1]=="joined" then return end
             if m[1]=="left" then boat.releaseSlot(id) end
             link.sender=id
+            if m[1]=="boxshort" then shortages=shortages+1 end
             if m[1]=="boxs" then received=received+1 end
             if m[1]=="givemat" then replies=replies+1 end
             if boat.handle(m) or build.handle(m) then return end
             assert(crew.receive(id,m) or boxes.handle(m) or machines.handle(m) or power.handle(m),m[1])
         end,function(fmt,...) error(string.format(fmt,...)) end)
         link.flush()
+    end
+    -- Inspect the samples consumed by the hull follower, without exposing
+    -- an extra API in the mod or introducing test events on the wire.
+    function hull()
+        for i=1,100 do
+            local name,tableRef=debug.getupvalue(boat.handle,i)
+            if name=="remote" then
+                local r=tableRef.boat1
+                if not r then return end
+                local q=r.buf[#r.buf]
+                assert(#r.buf<=30)
+                return q.x,q.y,q.yaw,r.v.X,r.throttle,r.steer,r.driving,r.anchors
+            end
+        end
+        error("missing hull buffer")
     end
     function snapshot()
         local n=0
@@ -238,6 +270,19 @@ local boxes=require("boxes")
 boxes.init(net,nothing,player,os.clock,props,true)
 assert(boxes.handle({"boxd","1","22","/Game/I.I=-3"}))
 assert(counts==7 and sent[1][1]=="boxs" and sent[1][3]=="/Game/I.I=7")
+do
+    net.sender=2
+    local take={"boxd","2","22","/Game/I.I=-1","2:1"}
+    boxes.handle(take)
+    boxes.handle(take)
+    assert(counts==6,"duplicate withdrawal")
+    net.sender=3
+    boxes.handle({"boxd","3","22","/Game/I.I=-1","2:2"})
+    assert(counts==6,"forged withdrawal")
+    net.sender=1
+    counts=7
+    boxes.reset() -- new guest world, independent inventory baseline
+end
 boxes.init(net,nothing,player,os.clock,props,false)
 assert(boxes.handle({"boxs","2","22","/Game/I.I=4"}))
 assert(counts==4)

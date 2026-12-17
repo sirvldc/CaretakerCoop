@@ -179,19 +179,32 @@ def move_loader(src, dst):
 
 
 UPGRADES = {
+    "props.lua": {
+        "68c86c0163f6a59e3afcd8ea0c245ac1ea4e96c834b3c77bd9148ab5a6e88c35",
+    },
+    "power.lua": {
+        "f3433b852946c8e7695717b56cdc11c288e66fbf13bb5dbbbb653122a78edc97",
+    },
+    "main.lua": {
+        "1dca786c3d6325274e15a6bae3f07b20777e3bc8483d6782175fb38015a8cd8b",
+    },
     "boat.lua": {
+        "728c7bd8c7a5f16bd9b2a975778e062ef1c2f8a8f15d7c4fd79bf51dfe3d1eb2",
         "dd86ab69e7af2d64539e856cf33561c1d3063281a09fc324d6cd16e14400217e",
     },
     "boxes.lua": {
+        "ac4e7ebff3dc1d1ca185adcf7424123ea9d49ca7342927dd42441017f308fee0",
         "a619b8dcee303059d808816d71099d3e00a40941d39c182b07b0a9382bd5391c",
     },
     "bridge.lua": {
+        "f5d62194eb9ea7fba735150afa0780cbd347d8433bc66eeb34dc16cd7bb7e045",
         "a0a2b19b5120b75221ace26c2fdc0d3ee2e03c266dfb70c2bf835d50ac545085",
     },
     "build.lua": {
         "9c06528d55180158794d7c939e30109da271c3099367ef6f275f2a254a6b7adc",
     },
     "crew.lua": {
+        "d0f6d87d8e1d6726e6d8d04c08e13543ce0cb205ee2f951e796d873b4a8e13f8",
         "14a3e9115636de45b8242d4d1711e19d4dd731baf436b35a5abec7b4dec86905",
     },
     "peerinv.lua": {
@@ -202,6 +215,7 @@ UPGRADES = {
         "1a8987567f272d4d4171ffcc01bd3bd9b7681ece225ed2fbb5b7fa4c6af7e109",
     },
     "session.lua": {
+        "9f837770f1cd4a6fdc3aed4ae86c372c044ae2cce61fe1723602cb08800c461c",
         "18da5181cf12cde22be039d8c11966bb017106d60440afdae5adb14e8fa43454",
         "772bfe4da3bffe94425a268530e12b67d87254891051639261c7e44be764a535",
     },
@@ -224,6 +238,8 @@ def install(binary):
             return
         for src in changed:
             old = scripts / src.name
+            if src.name in {"gear.lua","hud.lua"} and not old.exists() and old.resolve()==old.absolute():
+                continue
             if (
                 not old.is_file()
                 or old.resolve() != old.absolute()
@@ -234,7 +250,8 @@ def install(binary):
                 )
         vault = PROFILES / "Backups" / ("upgrade-" + secrets.token_hex(6))
         for src in changed:
-            copy_verified(scripts / src.name, vault / src.name)
+            if (scripts / src.name).exists():
+                copy_verified(scripts / src.name, vault / src.name)
         for src in changed:
             safe_copy(src, scripts / src.name)
         return
@@ -322,6 +339,43 @@ def latest(pattern):
     return max(PROFILES.glob(pattern), key=lambda p: p.stat().st_mtime, default=None)
 
 
+def crew_rows(channel, me, nickname, now=None):
+    """Report gameplay RTT including both mailboxes, separately from transport presence."""
+    now = time.time() if now is None else now
+
+    def recent(name):
+        try:
+            path=channel/name
+            if now-path.stat().st_mtime < 5:
+                return path.read_text(encoding="ascii")[:1024]
+        except (OSError, UnicodeError):
+            pass
+        return ""
+
+    links=recent("network.status").strip().split(",")
+    records={}
+    for line in recent("crew.status").splitlines():
+        match=re.fullmatch(r"([1-4])\|([a-zA-Z0-9_ -]{1,16})\|(-?\d{1,6})\|(-?\d{1,6})\|(\d{1,4})\|(\d{1,7})", line)
+        if match:
+            seat,name,rtt,jitter,hz,age=match.groups()
+            records[int(seat)]=(name,int(rtt),int(jitter),int(hz),int(age))
+    rows=[]
+    for i in range(1,5):
+        role="Host" if i==1 else "Guest"
+        if i==me:
+            rows.append((nickname or "Caretaker "+str(i), role+"   /   You", "Local"))
+        elif i in records:
+            name,rtt,jitter,hz,age=records[i]
+            metrics=f"{rtt} ms ping   /   {jitter} ms jitter" if rtt>=0 and jitter>=0 else "Measuring ping..."
+            state=f"{age/1000:.1f}s since update" if age>=2000 else f"{hz} updates/s"
+            rows.append((name,role+"   /   "+state,metrics if age<2000 else "Waiting for movement"))
+        elif str(i) in links:
+            rows.append(("Caretaker "+str(i),role+"   /   Linked","Waiting for world"))
+        else:
+            rows.append(("Open seat",role,""))
+    return rows
+
+
 def status_text(slot, channel, folder):
     def read(name):
         path = channel / name
@@ -396,6 +450,8 @@ def prepare(binary, slot, world, source=None):
         "out.tmp",
         "network.status",
         "game.status",
+        "crew.status",
+        "nickname.txt",
         "handover.txt",
         "transition",
         "restart",
@@ -694,6 +750,28 @@ class Launcher:
         ttk.Button(root, text="Stop bridge", command=self.stop).grid(
             row=11, column=2, sticky="e"
         )
+        self.nickname=tk.StringVar()
+        self.crew_panel=tk.Frame(root,bg="#102a36",padx=16,pady=14)
+        panel=self.crew_panel
+        def crew_label(parent,txt,color,sz=10,bold=False):
+            label=tk.Label(parent,text=txt,anchor="w",bg=parent["bg"],fg=color,
+                           font=("Segoe UI",sz,"bold" if bold else "normal"))
+            label.pack(fill="x")
+            return label
+        crew_label(panel,"CREW   /   4 SEATS","#ffca78",14,True)
+        crew_label(panel,"Your display name","#acd0d6")
+        self.nickname_input=ttk.Entry(panel,textvariable=self.nickname,width=25)
+        self.nickname_input.pack(fill="x",pady=(4,0))
+        crew_label(panel,"Optional   /   16 characters","#97b5c3",9)
+        self.crew_cards=[]
+        for i in range(1,5):
+            card=tk.Frame(panel,bg=bg,padx=10,pady=6)
+            card.pack(fill="x",pady=(10,0))
+            self.crew_cards.append((crew_label(card,f"P{i}    Open seat","#f1faf9",11,True),
+                crew_label(card,"Host" if i==1 else "Guest","#83e3d2",9),
+                crew_label(card,"","#acd0d6",9)))
+        crew_label(panel,"F7   /   Toggle crew compass","#ffca78",9)
+        self.crew_panel.grid(row=0,column=3,rowspan=13,sticky="ns",padx=(18,0))
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.change()
 
@@ -1175,9 +1253,16 @@ class Launcher:
             self.status.set(str(e))
 
     def open_session(self, addr):
+        nick=self.nickname.get().strip() if hasattr(self,"nickname") else ""
+        if nick and not re.fullmatch(r"[a-zA-Z0-9_ -]{1,16}",nick):
+            raise ValueError("Display name must use 1-16 English letters, digits, spaces, underscores or hyphens.")
         self.folder, self.channel = prepare(
             self.binary, self.player, self.world, self.source
         )
+        if nick:
+            (self.channel/"nickname.txt").write_text(nick,encoding="ascii")
+        if hasattr(self,"nickname_input"):
+            self.nickname_input.configure(state="disabled")
         self.sessionmode = self.mode.get()
         if self.online:
             (self.channel / "epic.alive").touch()
@@ -1311,7 +1396,19 @@ class Launcher:
             raise
         return True
 
+    def update_crew(self, active):
+        if not hasattr(self,"crew_cards"):
+            return
+        self.nickname_input.configure(state="disabled" if active else "normal")
+        rows=crew_rows(self.channel,self.player,self.nickname.get().strip()) if active else [
+            ("Open seat","Host" if i==1 else "Guest","") for i in range(1,5)]
+        for i,(card,(name,status,stats)) in enumerate(zip(self.crew_cards,rows),1):
+            card[0].configure(text=f"P{i}    {name}")
+            card[1].configure(text=status)
+            card[2].configure(text=stats)
+
     def unlock(self):
+        self.update_crew(False)
         self.proc = None
         self.start.configure(state="normal")
         self.prompt.configure(state="normal")
@@ -1329,6 +1426,7 @@ class Launcher:
         try:
             if self.online:
                 (self.channel / "epic.alive").touch()
+            self.update_crew(True)
             if self.recover():
                 self.root.after(1000, self.watch)
                 return
@@ -1379,7 +1477,7 @@ class Launcher:
                     return
         except Exception as e:
             self.status.set(str(e))
-        self.root.after(2000, self.watch)
+        self.root.after(1000, self.watch)
 
     def stop(self):
         if self.proc:

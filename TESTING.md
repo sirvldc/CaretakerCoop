@@ -24,6 +24,14 @@ Place the distribution's `ue.zip` next to `launcher.py` for offline loader tests
 
 The ordinary build is for developers. See [EPIC.md](EPIC.md) for the distribution build and opt-in online commands.
 
+## Crew, physics and withdrawals in 0.4.4 on 2026-12-17
+
+- Run `python tests/latency.py path/to/caretaker-coop.exe` for the encrypted loopback benchmark. With ten warmups and 100 round trips per binary, 0.4.3 measured 23.58 ms median and 32.10 ms p95. The Windows notification build measured 6.66 ms median and 11.26 ms p95. The benchmark includes file exchange and excludes Voyage, rendering, Epic and the internet.
+- `tests/crew_lan.py` ran four release bridges with independent Lua VMs and simulated inventories. Two players each took the last eight units. Exactly one received eight, and all four kept their previous five each. Two requests for five out of seven then increased total holdings by exactly seven. A builder drew three parts from seat four after two helpers lacked them. A simulated driver sent 101 hull samples over 100 metres with a 90 degree heading change and a competing driver. The other three receivers agreed on the final position, velocity, controls and owner.
+- `tests/test_project.py` exercises stale and duplicate receipts, compass directions, stale crew cards, repeated scrap, F8 teardown and same-location crate respawn with simulated actors. The launcher preview showed four simulated seats, including an overdue movement update.
+- `python tests/quest_world.py --steam --sync` ran one Steam instance and a scripted peer on a copied checkpoint. The game attached the peer's repair tool and electrical socket, showed the compass above the action, applied quest and inventory changes, resumed an anchored helm and transferred an identical F8 checkpoint. The game simulated a thrown loot crate, welded it to the deck and removed it on a remote scrap message. The seven original save and Steam metadata hashes matched.
+- No second rendered player participated. Check contested withdrawals with real UI timing, player blocking, thrown impacts, live cable connections, respawn after death, moving deck passengers, construction placement and deconstruction on separate PCs. Matching by item count cannot preserve every per-item attribute. Anonymous crate history is session-local and can miss moved or streamed-out objects.
+
 ## Synchronization in 0.4.3 on 2026-12-17
 
 The overlap tests in `tests/gameplay.lua` reproduced four failures on the previous handlers. An unpolled crate withdrawal disappeared during a refresh, a malformed pose stole the helm, a completion was dropped before its quest loaded, and unsolicited building parts were credited. Run `python tests/test_project.py Gameplay.test_overlap` to exercise the fixes.

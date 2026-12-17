@@ -44,7 +44,7 @@ local current, place, loosen
 -- which the mod moves every frame, they bounced around, knocked other crates
 -- loose and never welded. So the guest freezes its crate and follows the
 -- host's copy, which falls on the host's steady boat and is welded there.
-local FREEZE_GRACE = 2
+local FREEZE_GRACE = 0.15
 local LIFT_ON_RELEASE = 40
 local WATCH_SECONDS = 15
 local REST_MOVE, REST_TICKS = 3, 10
@@ -126,6 +126,22 @@ local function identOf(actor)
 end
 local identLeft = {}   -- wired id -> { fp, n }: the first poses of a carry carry the ident
 local identNone = {}   -- peer ids whose item is not here: our thing with that id is another one
+-- A zero-ID pickup needs a stable address for the duration of a carry.
+-- Key by both object name and address because UE reuses freed addresses.
+local looseIds,looseSerial={},0
+local function looseName(a)
+    return tostring(a:GetAddress()).."@"..a:GetFullName()
+end
+local function looseId(a,pc)
+    local k=looseName(a)
+    if not looseIds[k] and itemName(a) then
+        looseSerial=looseSerial+1
+        local id="u"..(M.slotTag or "h")..tostring(looseSerial)
+        looseIds[k]=id
+        M.aliasLoose(id,pc)
+    end
+    return looseIds[k]
+end
 local removedZero = {}  -- addresses of items without a save id removed on the peer's word
 
 local DOOR_CLASS = "/Game/Blueprints/Modules/Utility/Door/BP_DoorBase.BP_DoorBase_C"
@@ -134,6 +150,10 @@ local DOOR_CLASS = "/Game/Blueprints/Modules/Utility/Door/BP_DoorBase.BP_DoorBas
 -- ids: the guest's copy of one host drop got the id of another host drop, and
 -- the scan below let it answer for that one (2026-11-15). Paired ids win.
 local aliased = {}          -- peer id -> our component
+function M.aliasLoose(id,pc)
+    aliased[id]=pc
+    looseIds[looseName(pc:GetOwner())]=id
+end
 local pairedLocal = {}      -- our ids that are copies of a peer object
 
 -- Things made during the session carry their maker on the wire: "h<id>" was
@@ -301,12 +321,17 @@ local function onPlayerBody(actor)
     return ok and res
 end
 
+-- Checkpoint serialization and death can tear down transient actors. A
+-- zero-ID teardown in that window cannot establish permanent removal.
+local savingUntil,bodyKey=0,nil
+function M.checkpoint() savingUntil=now()+2 end
 local function onEndPlay(ctx, reason)
     local okR, r = pcall(function() return reason:get() end)
     if not okR or r ~= END_DESTROYED then return end
     if os.time() < muteUntil then return end
     local actor = ctx:get()
     if onPlayerBody(actor) then return end
+    if M.ignoreActor and M.ignoreActor(actor) then return end
     local pc = actor:GetComponentByClass(StaticFindObject(PERSIST_CLASS))
     if not (pc and pc:IsValid()) then return end
     local id = idOf(pc)
@@ -315,7 +340,10 @@ local function onEndPlay(ctx, reason)
     if not id then
         local addr = actor:GetAddress()
         if removedZero[addr] then removedZero[addr] = nil return end
-        id = "0"
+        local key=looseName(actor)
+        id=looseIds[key] or "0"
+        looseIds[key]=nil
+        if now()<savingUntil then return end
     end
     -- The wire name is taken before the id is freed below: the other game knows
     -- this object by it ("h"/"g" for something made this session).
@@ -347,14 +375,14 @@ local function onEndPlay(ctx, reason)
         log("borta långt bort, räknas som urladdning: %s (id %s)", actor:GetFullName(), id)
         return
     end
-    local g = { id = id, wireId = wireId, name = actor:GetFullName() }
-    local zero = id == "0"
+    local g = { id = id, wireId = wireId, address=actor:GetAddress(), saving=now()<savingUntil, name = actor:GetFullName() }
+    local zero = id == "0" or id:match("^u[hgjk]%d+$")
     local cls = actor:GetClass():GetFName():ToString()
     if cls == "BP_Boat_Barge_PlaceHolder_C" then return end
     if BY_PLACE[cls] then
         local l = actor:K2_GetActorLocation()
         g.place = string.format("%s|%.0f|%.0f|%.0f", cls, l.X, l.Y, l.Z)
-    elseif wireId:match("^%-?%d+$") then
+    elseif zero or wireId:match("^%-?%d+$") then
         local okI, fp = pcall(identOf, actor)
         if okI and fp then g.place = fp end
     end
@@ -364,7 +392,7 @@ local function onEndPlay(ctx, reason)
     -- Destroyed right beside the player: the host sent two of the boat's crates as
     -- gone on each trip (bench 2026-12-12). Sent only if nothing with the id is
     -- back after 15 s (the crates came back after more than 5 s once).
-    if not zero and g.name:find("_LevelInstance_", 1, true) then
+    if not zero and (now()<savingUntil or g.name:find("_LevelInstance_", 1, true)) then
         g.at = now() + 5
         reloadWait[#reloadWait + 1] = g
         return
@@ -380,9 +408,11 @@ local function flushGone()
             -- A destroyed actor stays valid and indexed a while; only another one
             -- (the reloaded level's, under a new instance name) counts.
             byId[g.id] = nil
+            indexed={}
             if now() - lastScan >= 0.5 then lastScan = -100 end   -- a fresh scan, not a skipped one
             local pc = findLocal(g.id)
-            local ok, back = pcall(function() return pc and pc:GetOwner():GetFullName() ~= g.name end)
+            local ok, back = pcall(function() return pc and alive.of(pc:GetOwner()) and
+                (g.saving or pc:GetOwner():GetAddress()~=g.address or pc:GetOwner():GetFullName()~=g.name) end)
             if ok and back then
                 log("borta men laddad igen (båtens nivå), skickas inte: %s", g.name)
             elseif (g.tries or 0) < 2 then
@@ -402,6 +432,10 @@ local function flushGone()
     end
     for _, g in ipairs(q) do
         if g.place then
+            if M.rememberCrate and (g.id=="0" or g.id:match("^u[hgjk]%d+$")) then
+                local tag,x,y,z=g.place:match("^([^|]+)|([^|]+)|([^|]+)|([^|]+)$")
+                if tag then M.rememberCrate({[4]=tag,[5]=x,[6]=y,[7]=z}) end
+            end
             net.send("gone", g.wireId or wire(g.id), g.place)
         else
             net.send("gone", g.wireId or wire(g.id))
@@ -481,7 +515,7 @@ local function grabbed()
     if vehicle and vehicle:IsValid() and owner:IsA(vehicle) then return nil end
     local pc = owner:GetComponentByClass(cls(PERSIST_CLASS))
     if not (pc and pc:IsValid()) then return comp, nil end
-    return comp, idOf(pc)
+    return comp, idOf(pc) or looseId(owner,pc)
 end
 
 -- What the game itself has on the player's back (PhysicsGrabComponent
@@ -956,8 +990,14 @@ local function watchTick(id, w)
             w.floatLogged = true
             log("låda %s står still i luften, väcks och bevakas vidare: %s, %s", id, where(comp), physState(comp))
         end
+        pcall(function() comp:GetOwner():SetActorEnableCollision(true) end)
         pcall(function() comp:SetSimulatePhysics(true) end)
+        pcall(function() comp:SetEnableGravity(true) end)
         pcall(function() comp:WakeAllRigidBodies() end)
+        if not w.nudged and now()-w.logAt<.2 then
+            w.nudged=true
+            pcall(function() comp:SetPhysicsLinearVelocity({X=0,Y=0,Z=-45},false,FName("None")) end)
+        end
         return
     end
     watching[id] = nil
@@ -998,6 +1038,26 @@ function M.watch(id, comp, own)
     watching[id] = { comp = comp, untilT = now() + WATCH_SECONDS, still = 0, own = own }
 end
 
+local flights={}
+local function isThrow(v)
+    return v and v.X*v.X+v.Y*v.Y+v.Z*v.Z>150*150
+end
+
+-- Restore both actor and primitive collision before the first physics step.
+-- A moving throw must never be treated as a supported deck placement.
+local function freeFlight(comp,v)
+    loosen(comp)
+    comp:GetOwner():SetActorEnableCollision(true)
+    comp:SetCollisionResponseToChannel(2,2)
+    comp:SetSimulatePhysics(true)
+    pcall(function() comp:SetEnableGravity(true) end)
+    if isThrow(v) then
+        pcall(function() comp:SetUseCCD(true) end)
+        comp:SetPhysicsLinearVelocity(v,false,FName("None"))
+    end
+    comp:WakeAllRigidBodies()
+end
+
 local THROWN_SPEED = 150  -- cm/s; slower is set down, not thrown
 
 -- The other player stopped carrying. On the host, a crate the guest let go
@@ -1017,6 +1077,13 @@ function M.takeOver(id)
     end
     -- Shown RENDER_DELAY late; physics takes over from the newest pose.
     if rem.to then pcall(function() rem.buf, rem.from = nil, nil place(rem, now()) end) end
+    if isThrow(rem.throw) then
+        freeFlight(comp,rem.throw)
+        log("throw %s from seat %s: %s",id,tostring(net.sender),physState(comp))
+        if ownsPhysicsForKey(rem.boatKey) then M.watch(id,comp,false)
+        else flights[id]=now()+.65 end
+        return
+    end
     if ownsPhysicsForKey(rem.boatKey) then
         -- A moored hull has no physics and the mooring pull teleports it: a 200 kg
         -- crate set down on it with physics fell through the deck to the sea floor
@@ -1051,7 +1118,7 @@ function M.takeOver(id)
     local b = rem.boatKey and require("boat").find(rem.boatKey)
     local hull = b and hullOf(b)
     pcall(function() rem.comp:GetOwner():SetActorEnableCollision(true) end)
-    if hull then
+    if hull and supported(rem.comp) then
         local attached, welded = weldInto(rem.comp, hull)
         log("låda %s: svetsad där värden lämnade den (fäst %s, svetsad %s), %s", id, tostring(attached), tostring(welded), physState(rem.comp))
         return
@@ -1061,7 +1128,7 @@ function M.takeOver(id)
         local l = rem.comp:K2_GetComponentLocation()
         rem.comp:K2_SetWorldLocation({ X = l.X, Y = l.Y, Z = l.Z + LIFT_ON_RELEASE }, false, {}, true)
     end)
-    pcall(function() rem.comp:SetSimulatePhysics(true) end)
+    pcall(freeFlight,rem.comp)
 end
 
 -- The owner's copy came to rest (rest message after its last pose): this copy
@@ -1081,6 +1148,11 @@ function M.settle(id)
     pcall(function() boxQuiet[comp:GetAddress()] = now() + 2 end)
     pcall(function() rem.buf, rem.from = nil, nil place(rem, now()) end)
     if alive.of(owner) then pcall(function() owner:SetActorEnableCollision(true) end) end
+    if not supported(comp) then
+        pcall(freeFlight,comp)
+        revealOutput(owner,"unsupported release")
+        return
+    end
     local b = rem.boatKey and require("boat").find(rem.boatKey)
     if b then
         -- The arguments are read before pcall runs the function, so they belong inside.
@@ -1178,7 +1250,7 @@ end
 -- into the hull behind the player (2026-11-20). Release is judged after
 -- RELEASE_WAIT, and a crate on the own body is only reported: the other game
 -- hides its copy, the puppet shows it (gear.lua).
-local RELEASE_WAIT = 0.25
+local RELEASE_WAIT = 0.065
 local releasedAt
 local onBack = {}   -- wired id -> local id while it hangs on the own body
 
@@ -1377,6 +1449,17 @@ local function freeStuckOnBoat()
 end
 
 function M.tick()
+    local pawn=localPC().Pawn
+    if alive.of(pawn) and pawn:IsA(StaticFindObject("/Script/Engine.Character")) then
+        local key=pawn:GetAddress()
+        if bodyKey and key~=bodyKey then
+            M.checkpoint()
+            held,heldId,releasedAt=nil,nil,nil
+        end
+        bodyKey=key
+    end
+    if M.recheck then M.recheck() end
+    for id,expiry in pairs(flights) do if now()>=expiry then flights[id]=nil end end
     local okSt, errSt = pcall(freeStuckOnBoat)
     if not okSt then log("frusna bitar: %s", tostring(errSt)) end
     local okHo, errHo = pcall(revealLateOutput)
@@ -1423,7 +1506,7 @@ function M.tick()
                 log("låda %s tagen från ryggen till handen", tostring(id))
             end
             held, heldId, weldSent = comp, id, false
-            if id and wire(id):match("^%-?%d+$") then
+            if id and (wire(id):match("^%-?%d+$") or id:match("^u[hgjk]%d+$")) then
                 local okI, fp = pcall(identOf, comp:GetOwner())
                 if okI and fp then identLeft[wire(id)] = { fp = fp, n = 5 } end
             end
@@ -1466,7 +1549,11 @@ function M.tick()
             -- A throw: the speed goes along so the host's copy flies the same.
             local okV, v = pcall(function() return held:GetPhysicsLinearVelocity(FName("None")) end)
             v = okV and v or { X = 0, Y = 0, Z = 0 }
-            if alive.of(root) then
+            if alive.of(root) and isThrow(v) then
+                sendProp(wire(heldId),held)
+                pcall(freeFlight,root,v)
+                flights[wire(heldId)]=now()+.65
+            elseif alive.of(root) then
                 pcall(function() root:SetSimulatePhysics(false) end)
                 pcall(function() owner:SetActorEnableCollision(false) end)
                 remote[wire(heldId)] = { comp = root, lastUpdate = now() + FREEZE_GRACE }
@@ -1481,6 +1568,12 @@ function M.tick()
         -- The host's own crate is streamed until it rests or the game welds
         -- it, so the guest's copy ends exactly where it lies here.
         if heldId and held:IsValid() and not weldSent then
+            local okV,v=pcall(function() return held:GetPhysicsLinearVelocity(FName("None")) end)
+            if okV and isThrow(v) then
+                sendProp(wire(heldId),held)
+                net.send("flight",wire(heldId),f1(v.X),f1(v.Y),f1(v.Z))
+                pcall(freeFlight,held,v)
+            end
             watching[wire(heldId)] = { comp = held, untilT = now() + WATCH_SECONDS, still = 0, own = true }
         end
         if heldId and held:IsValid() then sendLevels(held, wire(heldId)) end
@@ -1548,32 +1641,43 @@ local IDENT_RADIUS = 300
 local function resolveIdent(id, pc, tag, x, y, z)
     local className, item = (tag or ""):match("^@([^@]+)@(.+)$")
     x, y, z = tonumber(x), tonumber(y), tonumber(z)
-    if not (className and item and x and y and z) then return pc end
+    if not (className and item and x and y and z) then return nil end
+    -- Anonymous map crates are often stacked side by side. A repeated
+    -- removal must not fall through to a neighbour or a player drop.
+    local anonymous=id=="0" and item:match("^DA_ItemLoot_Crate")
+    local radius=anonymous and 20 or IDENT_RADIUS
     local owner = alive.of(pc) and pc:GetOwner()
-    if alive.of(owner) and itemName(owner) == item then return pc end
-    local best, bestD = nil, IDENT_RADIUS * IDENT_RADIUS
+    if alive.of(owner) and owner:GetClass():GetFName():ToString()==className and itemName(owner)==item then
+        local l=owner:K2_GetActorLocation()
+        if aliased[id]==pc or (l.X-x)^2+(l.Y-y)^2+(l.Z-z)^2<=IDENT_RADIUS^2 then return pc end
+    end
+    local transient=id=="0" or id:match("^u[hgjk]%d+$")
+    local best, bestD = nil, radius * radius
     for _, a in ipairs(FindAllOf(className) or {}) do
-        if alive.of(a) then
+        if alive.of(a) and not removedZero[a:GetAddress()] then
             local l = a:K2_GetActorLocation()
             local d = (l.X - x) ^ 2 + (l.Y - y) ^ 2 + (l.Z - z) ^ 2
             if d < bestD then
                 local apc = a:GetComponentByClass(StaticFindObject(PERSIST_CLASS))
                 local aid = alive.of(apc) and idOf(apc)
                 local free = aid and not pairedLocal[aid] and not ownNew[aid]
-                if alive.of(apc) and (free or (not aid and id == "0")) and itemName(a) == item then
+                if alive.of(apc) and ((free and not anonymous) or (not aid and transient and not looseIds[looseName(a)])) and itemName(a)==item then
                     best, bestD = apc, d
                 end
             end
         end
     end
     if not best then
-        log("id %s: %s finns inte här inom %d cm (%s med id:t)", id, item, IDENT_RADIUS,
+        log("id %s: %s finns inte här inom %d cm (%s med id:t)", id, item, radius,
             alive.of(owner) and tostring(itemName(owner)) or "inget")
         if id ~= "0" then identNone[id] = true end
         return nil
     end
     local bid = idOf(best)
-    if id ~= "0" and bid then
+    if id~="0" and not bid and transient then
+        identNone[id]=nil
+        M.aliasLoose(id,best)
+    elseif id ~= "0" and bid then
         identNone[id] = nil
         M.alias(id, bid, best)
     end
@@ -1581,8 +1685,66 @@ local function resolveIdent(id, pc, tag, x, y, z)
     return best
 end
 
+-- Remember scrapped loot crates in this loaded world. Retry when streaming
+-- or respawn recreates the exact same item within 20 cm. Never remove new
+-- drops, carried items or a merely similar object elsewhere.
+local markers,scan,nextScan={},nil,0
+local function rememberCrate(msg)
+    local class,item=(msg[4] or ""):match("^@(BP_Dynamic[%w_]+_C)@(DA_ItemLoot_Crate[%w_]*)$")
+    local x,y,z=tonumber(msg[5]),tonumber(msg[6]),tonumber(msg[7])
+    if not (class and x and y and z) then return end
+    local key=table.concat({class,item,x,y,z},"/")
+    for _,m in ipairs(markers) do if m.key==key then return end end
+    if #markers>=128 then table.remove(markers,1) end
+    markers[#markers+1]={class=class,item=item,x=x,y=y,z=z,key=key}
+end
+function M.recheck()
+    if not scan then
+        if now()<nextScan or #markers==0 then return end
+        nextScan=now()+4
+        scan={i=1,list={},cells={}}
+        local classes={}
+        for _,m in ipairs(markers) do
+            local bucket=math.floor(m.x/200)
+            for x=bucket-1,bucket+1 do
+                scan.cells[x]=scan.cells[x] or {}
+                table.insert(scan.cells[x],m)
+            end
+            if not classes[m.class] then
+                classes[m.class]=true
+                for _,a in ipairs(FindAllOf(m.class) or {}) do table.insert(scan.list,a) end
+            end
+        end
+    end
+    for _=1,36 do
+        local a=scan.list[scan.i]
+        if not a then scan=nil return end
+        scan.i=scan.i+1
+        pcall(function()
+            if not alive.of(a) or removedZero[a:GetAddress()] then return end
+            local l=a:K2_GetActorLocation()
+            for _,m in ipairs(scan.cells[math.floor(l.X/200)] or {}) do
+                if (l.X-m.x)^2+(l.Y-m.y)^2+(l.Z-m.z)^2<=400
+                    and a:GetClass():GetFName():ToString()==m.class and itemName(a)==m.item then
+                    local pc=a:GetComponentByClass(StaticFindObject(PERSIST_CLASS))
+                    if not alive.of(pc) or idOf(pc) or looseIds[looseName(a)] then return end
+                    local grab=grabbed()
+                    if grab and grab:GetOwner():GetAddress()==a:GetAddress() then return end
+                    removedZero[a:GetAddress()]=true
+                    require("persist").destroy(a)
+                    log("removed respawned crate %s",m.item)
+                    return
+                end
+            end
+        end)
+    end
+end
+M.rememberCrate=rememberCrate
+
 local function handleGone(id, msg)
-    goneAt[id] = now()
+    if not id then return end
+    if msg and (id=="0" or id:match("^u[hgjk]%d+$")) then rememberCrate(msg) end
+    if id~="0" then goneAt[id] = now() end
     local pc = id ~= "0" and findById(id) or nil
     if msg and (msg[4] or ""):sub(1, 1) == "@" then
         pc = resolveIdent(id, pc, msg[4], msg[5], msg[6], msg[7])
@@ -1617,6 +1779,7 @@ local function handleGone(id, msg)
         if M.heldGoneHook then pcall(M.heldGoneHook, owner) end
         return
     end
+    if onPlayerBody(owner) or (M.ignoreActor and M.ignoreActor(owner)) then return end
     if M.goneHook and M.goneHook(owner, id) then return end
     -- The bench world lost its boat on 2026-11-15 without a known cause.
     if owner:GetClass():GetFName():ToString():find("Boat", 1, true) then
@@ -1692,14 +1855,14 @@ end
 -- between the two around that time (like the puppet and the boat), so the
 -- arrival jitter of the file queue and the network never shows. Messages
 -- without a stamp (tests, drops.lua) use the eased pose above.
-local RENDER_DELAY, MAX_EXTRAPOLATE = 0.12, 0.2
-local stampOffset
+local RENDER_DELAY, MAX_EXTRAPOLATE = 0.060, 0.12
+local stampOffset = {}
 
 local function stamped(rem, t)
     local buf = rem.buf
     local n = buf and #buf or 0
-    if n == 0 or not stampOffset then return nil end
-    local renderT = t - stampOffset - RENDER_DELAY
+    if n == 0 or not rem.offset then return nil end
+    local renderT = t - rem.offset - RENDER_DELAY
     for i = n - 1, 1, -1 do
         local a, b = buf[i], buf[i + 1]
         if a.st <= renderT and renderT <= b.st then
@@ -1779,6 +1942,7 @@ function M.claimed(id)
     log("föremål %s: tillämpar det som kom före kopian (%s%s%s)", id, e.pose and "läge " or "",
         e.rest and "vila " or "", e.weld and "svetsning" or "")
     if e.pose then M.handle(e.pose) end
+    if e.release and not e.rest and not e.weld then M.handle(e.release) end
     if e.weld then handleWeld(e.weld) elseif e.rest then M.settle(id) end
 end
 
@@ -1786,14 +1950,22 @@ function M.handle(msg)
     if msg[1] == "gone" then handleGone(msg[3], msg) return true end
     if msg[1] == "weld" then handleWeld(msg) return true end
     if msg[1] == "rest" then
+        flights[msg[3]]=nil
         if not remote[msg[3]] and not findById(msg[3]) then noteEarly(msg[3], "rest", true) end
         M.settle(msg[3])
         return true
     end
-    if msg[1] == "letgo" then
-        local rem = remote[msg[3]]
-        if rem then rem.throw = { X = tonumber(msg[4]) or 0, Y = tonumber(msg[5]) or 0, Z = tonumber(msg[6]) or 0 } end
-        M.takeOver(msg[3])
+    if msg[1]=="letgo" or msg[1]=="flight" then
+        local id=msg[3]
+        local rem=remote[id]
+        if not rem then
+            if early[id] then noteEarly(id,"release",msg) end
+            return true
+        end
+        if rem.sender and rem.sender~=net.sender then return true end
+        local function speed(n) return math.max(-12000,math.min(12000,tonumber(n) or 0)) end
+        rem.throw={X=speed(msg[4]),Y=speed(msg[5]),Z=speed(msg[6])}
+        M.takeOver(id)
         return true
     end
     if msg[1] == "lvl" then
@@ -1827,6 +1999,9 @@ function M.handle(msg)
     end
     if msg[1] ~= "prop" then return false end
     local id = msg[3]
+    if not id then return true end
+    if flights[id] and now()<flights[id] then return true end
+    flights[id]=nil
     if hiddenOnBack[id] then
         hiddenOnBack[id] = nil
         pcall(function()
@@ -1856,7 +2031,7 @@ function M.handle(msg)
         -- Moved by teleport through the boat it shoved the boat; no collision
         -- while the other player carries it.
         pcall(function() owner:SetActorEnableCollision(false) end)
-        rem = { comp = root }
+        rem = { comp = root, sender=net.sender }
         remote[id] = rem
         log("tar emot föremål %s: %s", id, owner:GetFullName())
     end
@@ -1865,11 +2040,15 @@ function M.handle(msg)
     local rot = Rot(tonumber(msg[7]), tonumber(msg[8]), tonumber(msg[9]))
     local key = msg[10] ~= "" and msg[10] or nil
     local st = tonumber(msg[11])
+    if rem.sender~=net.sender then rem.buf=nil rem.sender=net.sender end
     if st then
         local off = t - st
         -- The smallest offset has the least delay; a much larger one means
         -- the other game restarted.
-        if not stampOffset or off < stampOffset or off - stampOffset > 1 then stampOffset = off end
+        local seat=net.sender or 0
+        local base=stampOffset[seat]
+        if not base or off<base or off-base>1 then stampOffset[seat]=off end
+        rem.offset=stampOffset[seat]
         if not rem.buf or rem.boatKey ~= key then rem.buf = {} end
         rem.buf[#rem.buf + 1] = { st = st, loc = loc, rot = rot }
         if #rem.buf > 20 then table.remove(rem.buf, 1) end
@@ -1905,6 +2084,7 @@ end
 -- must not carry over. A freed address with the same save id kept pointing at
 -- the old, invalid component, and old pairings sent our ids as the peer's.
 function M.reset()
+    flights,looseIds,markers,scan,nextScan,savingUntil,bodyKey={},{},{},nil,0,0,nil
     held, heldId, releasedAt, weldSent, lastHeldSent = nil, nil, nil, false, -100
     hiddenOnBack, remote, missing, early = {}, {}, {}, {}
     M.sentDrops, M.claimedPaths = {}, {}
@@ -1912,7 +2092,7 @@ function M.reset()
     aliased, pairedLocal, ownNew, toPeer, removedByPeer = {}, {}, {}, {}, {}
     detached, boundsCache, watching, lastReweld, onBack, goneAt = {}, {}, {}, {}, {}, {}
     hiddenOutput, identLeft, identNone, removedZero = {}, {}, {}, {}
-    muteUntil, stampOffset, goneQueue, reloadWait = 0, nil, {}, {}
+    muteUntil, stampOffset, goneQueue, reloadWait = 0, {}, {}, {}
     boxes, boxListAt, boxPollAt, boxSeen, boxQuiet = {}, -100, -100, {}, {}
     live, paused = false, false
 end

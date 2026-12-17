@@ -3,6 +3,8 @@ local U=require("UEHelpers")
 local boat=require("boat")
 local net=require("bridge")
 local anim=require("anim")
+local gear=require("gear")
+local hud=require("hud")
 local M={peers={}}
 local pc,log,mine,boxes
 local function valid(a) return a and a:IsValid() end
@@ -25,6 +27,11 @@ local function spawn()
     a.CharacterMovement:SetComponentTickEnabled(false)
     a.CharacterMovement:SetMovementMode(1,0)
     a.RootComponent:SetCollisionResponseToAllChannels(0)
+    -- Only the capsule blocks pawns and physics bodies. Ignore vehicles,
+    -- world geometry and gameplay triggers while interpolating a passenger.
+    a.RootComponent:SetCollisionEnabled(3)
+    a.RootComponent:SetCollisionResponseToChannel(2,2)
+    a.RootComponent:SetCollisionResponseToChannel(5,2)
     a.RootComponent:SetGenerateOverlapEvents(false)
     a.Mesh:SetCollisionEnabled(0)
     return a
@@ -32,10 +39,17 @@ end
 function M.init(slot,printer,controller,containers,console)
     mine,log,pc,boxes=slot,printer,controller,containers
     anim.init(net,log)
+    gear.init(net,log,pc,os.clock)
+    hud.init(log,pc)
+    M.name=net.nickname or ("Caretaker "..slot)
+    M.peers={}
     for i=1,4 do
         if i~=mine then
             local p={id=i,anim=anim.create(),inv=require("peerinv").create(),history={}}
             p.anim.init(net,log)
+            p.gear=gear.create()
+            p.gear.init(net,log,pc,os.clock,function()return p.actor end)
+            p.name="Caretaker "..i
             p.inv.init({send=function(kind,...) return net.to(i,kind,...) end},
               log,pc,os.clock,boxes,console,function() return p.actor end)
             p.inv.setName("Caretaker "..i)
@@ -65,6 +79,10 @@ end
 local function remove(p)
     p.inv.reset()
     p.anim.resetPawn()
+    p.gear.reset()
+    hud.remove(p)
+    p.pending,p.rtt,p.jitter,p.rate,p.updates,p.lastPing=nil,nil,nil,nil,nil,nil
+    p.name="Caretaker "..p.id
     if valid(p.actor) then p.actor:K2_DestroyActor() end
     p.actor,p.history,p.last=nil,{},nil
 end
@@ -72,6 +90,24 @@ function M.receive(id,m)
     local p=M.peers[id]
     if not p then return true end
     if m[1]=="left" then remove(p) return true end
+    if m[1]=="ping" or m[1]=="pong" then
+        local name=m[4]
+        if name and #name<=16 and name:match("^[%w_ %-]+$") and name~=p.name then
+            p.name=name
+            p.inv.setName(name)
+        end
+        local token=m[3]
+        if m[1]=="ping" and token and #token<=16 and token:match("^%d+$") then
+            net.to(id,"pong",token,M.name)
+        elseif m[1]=="pong" and p.pending and token==p.pending then
+            local sample=math.floor(1000*(os.clock()-p.lastPing)+0.5)
+            p.pending=nil
+            p.jitter=math.floor((p.jitter or 0)*.75+.25*math.abs(sample-(p.rtt or sample))+.5)
+            p.rtt,p.reply=sample,os.clock()
+        end
+        return true
+    end
+    if p.gear.handle(m) then return true end
     if m[1]=="pos" then
         local t=os.clock()
         local h=p.history
@@ -80,6 +116,7 @@ function M.receive(id,m)
         if not (q.x and q.y and q.z and q.yaw and q.seq) then return true end
         if h[#h] and h[#h].seq>=q.seq then return true end
         p.last=t
+        p.updates=(p.updates or 0)+1
         h[#h+1]=q
         if #h>8 then table.remove(h,1) end
         return true
@@ -95,7 +132,8 @@ function M.sample(h,t)
         yaw=a.yaw+((b.yaw-a.yaw+180)%360-180)*f,deck=a.deck}
 end
 local function place(p,t)
-    local q=M.sample(p.history,t-.09)
+    local delay=math.min(.10,.038+(p.jitter or 0)/1000)
+    local q=M.sample(p.history,t-delay)
     local loc,rot={X=q.x,Y=q.y,Z=q.z},Rot(0,q.yaw,0)
     if q.deck and q.deck~="" then
         local a=boat.find(q.deck)
@@ -105,7 +143,7 @@ local function place(p,t)
         rot=mathlib:ComposeRotators(rot,a:K2_GetActorRotation())
     end
     boat.moveActor(p.actor,loc,rot)
-    p.anim.applyPawn(p.actor,nil,0.09)
+    p.anim.applyPawn(p.actor,nil,delay)
 end
 function M.frame()
     local t=os.clock()
@@ -135,8 +173,20 @@ local function send()
     net.send("pos",string.format("%.1f",loc.X),string.format("%.1f",loc.Y),string.format("%.1f",loc.Z),string.format("%.2f",r.Yaw),deck)
     if body:IsA(StaticFindObject("/Script/Engine.Character")) then anim.send(body,os.clock()) end
 end
+local lastStats,serial,lastPose=-100,0,-100
+function M.fast()
+    local t=os.clock()
+    if t-lastPose>=0.028 then
+        lastPose=t
+        send()
+    end
+end
 function M.tick()
-    send()
+    local t=os.clock()
+    local interval=t-lastStats
+    local stats={}
+    local ok,err=pcall(gear.tick)
+    if not ok and not M.gearErr then log("gear read: %s",tostring(err)) M.gearErr=true end
     for id,p in pairs(M.peers) do
         if p.last and os.clock()-p.last>12 then remove(p)
         elseif p.last then
@@ -144,10 +194,31 @@ function M.tick()
                 p.actor=spawn()
                 if valid(p.actor) then log("spawned slot %d %s",id,p.actor:GetFullName()) end
             end
-            if valid(p.actor) then p.inv.tick() end
+            if valid(p.actor) then
+                p.inv.tick()
+                local shown,why=pcall(p.gear.show)
+                if not shown and not p.gearErr then log("gear display: %s",tostring(why)) p.gearErr=true end
+            end
+            if not p.lastPing or t-p.lastPing>=(p.pending and 4 or 1) then
+                serial=serial+1
+                p.pending,p.lastPing=tostring(serial),t
+                net.to(p.id,"ping",p.pending,M.name)
+            end
+            if interval>=1 then
+                p.rate=math.floor((p.updates or 0)/interval+.5)
+                p.updates=0
+                local recent=p.reply and t-p.reply<4
+                stats[#stats+1]=table.concat({p.id,p.name,recent and p.rtt or -1,
+                    recent and p.jitter or -1,p.rate,math.floor((t-p.last)*1000)}, "|")
+            end
         end
     end
+    if interval>=1 then
+        lastStats=t
+        net.stats(stats)
+    end
     M.frame()
+    hud.tick(t,M.peers)
 end
 return M
 

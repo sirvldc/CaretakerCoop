@@ -54,6 +54,7 @@ local function dispatch(id,m)
     if m[1]=="ready" then world.swarms.catchup(id) end
     if m[1]=="joined" then
         log("joined slot %d",id)
+        world.npc.rejoin(id)
         world.props.catchup(id)
         world.swarms.catchup(id)
         -- Existing peers still use their aliases when another player joins.

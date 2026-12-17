@@ -91,6 +91,16 @@ function M.observeLight(enabled,t)
     if enabled~=nil then M.light,M.observedAt=enabled,t
     elseif not M.observedAt or t-M.observedAt>.35 then M.light=false end
 end
+-- The helmet Blueprint drives intensity. The handheld light has a
+-- separate visibility path (ToggleLightFunc bypasses bLightEnabled).
+function M.lampState(a,name)
+    if name:find("headlight",1,true) then return a.bLightEnabled==true end
+    if name~="bp_equipment_flashlight_c" then return nil end
+    if a.bHidden then return false end
+    local spot=a.SpotLight
+    if spot and spot:IsValid() then return spot:IsVisible() and not spot.bHiddenInGame end
+    return a.bLightEnabled==true
+end
 local function weaponEntries(pawn, out)
     local inHand = false
     local body = pawn.Mesh
@@ -105,9 +115,8 @@ local function weaponEntries(pawn, out)
         pcall(function()
             local a = x.get and x:get() or x
             if not a:IsValid() then return end
-            if a:GetClass():GetFName():ToString():lower():find("headlight",1,true) then
-                enabled=enabled or a.bLightEnabled==true
-            end
+            local light=M.lampState(a,a:GetClass():GetFName():ToString():lower())
+            if light~=nil then enabled=enabled or light end
             if a.bHidden then return end
             -- Only cables themselves: a stowed cable reel is shown like any crate.
             local cable = cableCls and cableCls:IsValid() and a:IsA(cableCls)

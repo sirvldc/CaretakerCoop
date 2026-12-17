@@ -1,4 +1,4 @@
-local function scenario(host,fixed,dock)
+local function scenario(host,fixed,dock,race)
     package.loaded.generator=nil
     local g=require("generator")
     local t,sent=0,{}
@@ -43,7 +43,7 @@ local function scenario(host,fixed,dock)
     g.init(p,net,function() end,function() return t end,host)
     a:EstablishConnection(b,2)
     if fixed then
-        local wire=socket(4,"BP_MountedCable_Electric_C")
+        local wire=socket(4,type(fixed)=="string" and fixed or "BP_MountedCable_Electric_C")
         wire.BuiltSections=1
         function wire:Remove(who)
             assert(who==nil)
@@ -87,6 +87,17 @@ local function scenario(host,fixed,dock)
         b.unloaded=false
         tick()
         assert(#sent==1 and sent[1][1]==1 and sent[1][4]=="-" and sent[1][6]==b.k)
+        if race then
+            a:EstablishConnection(c,2)
+            tick() tick()
+            recv("-",2)
+            tick() tick()
+            assert(a.other==c and #sent==2 and sent[2][4]==c.k and sent[2][6]=="-")
+            recv(c.k,3)
+            tick() tick()
+            assert(a.other==c and #sent==2)
+            return
+        end
         recv("-",2)
         tick()
         recv(b.k,3)
@@ -105,3 +116,7 @@ scenario(true,true,true)
 scenario(false,false,true)
 scenario(true,true,"barge")
 scenario(false,false,"barge")
+
+scenario(true,"BP_MountedCable_Electric_Thick_C")
+scenario(false,"BP_MountedCable_Electric_Thin_C")
+scenario(false,false,true,true)

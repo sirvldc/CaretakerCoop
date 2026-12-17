@@ -2382,16 +2382,24 @@ function M.handle(msg)
         local tail=prev.buf[#prev.buf]
         if tail and st<=tail.st and st>=tail.st-5 then return true end
         if tail and st<tail.st-5 then clockOffset[key]=nil end
-        if tail and st>tail.st and st-tail.st<.45 then
+        if tail and st>tail.st then
+            local elapsed=st-tail.st
             local distance=(n[4]-tail.x)^2+(n[5]-tail.y)^2+(n[6]-tail.z)^2
-            if distance>(350+3000*(st-tail.st))^2 then
+            -- A gap must not turn a single corrupt wave sample into the
+            -- reference for the next good poses. Heave is slower than sailing.
+            local spike=distance>(350+3000*math.min(elapsed,2))^2
+                or math.abs(n[6]-tail.z)>180+850*math.min(elapsed,1)
+                or math.abs(wrap(n[7]-tail.pitch))>22+65*math.min(elapsed,1)
+                or math.abs(wrap(n[9]-tail.roll))>22+65*math.min(elapsed,1)
+            if spike then
                 local q=prev.candidate
-                if not q or (n[4]-q.x)^2+(n[5]-q.y)^2+(n[6]-q.z)^2>600^2 then
-                    prev.candidate={x=n[4],y=n[5],z=n[6],n=1}
-                    return true
-                end
-                q.n=q.n+1
-                if q.n<3 then return true end
+                if q and (seq<=q.seq or st<=q.st) then return true end
+                local consistent=q and st-q.st<.45 and
+                    (n[4]-q.x)^2+(n[5]-q.y)^2+(n[6]-q.z)^2<=600^2 and
+                    math.abs(wrap(n[7]-q.pitch))<20 and math.abs(wrap(n[9]-q.roll))<20
+                local count=consistent and q.n+1 or 1
+                prev.candidate={x=n[4],y=n[5],z=n[6],pitch=n[7],roll=n[9],n=count,seq=seq,st=st}
+                if count<3 then return true end
                 prev.buf={}
             end
         end

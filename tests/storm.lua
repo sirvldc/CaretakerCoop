@@ -90,3 +90,15 @@ assert(#after==26 and after[1]=="2|joined|0")
 assert(after[2]=="2|boxd|12|crate|metal" and after[3]=="2|boxd|55|crate|metal")
 assert(after[23]:match("^1|boat|130|") and after[24]=="2|left|0")
 assert(after[26]==batch[#batch])
+
+-- An interruption doesn't validate a single airborne pose. Repeated
+-- delivery of that same datagram must not count as three observations.
+for i=1,3 do send(102,41100) end
+assert(remote.id54.buf[#remote.id54.buf].z==4050)
+send(103,4055)
+assert(remote.id54.buf[#remote.id54.buf].z==4055)
+boat.handle({"boat","104","id54","114000","86000","4050","-78","0","72",
+    "0","0","0","0","0","1","5.20","0","0"})
+assert(remote.id54.seq==103)
+send(105,4052)
+assert(remote.id54.seq==105 and remote.id54.buf[#remote.id54.buf].roll==0)

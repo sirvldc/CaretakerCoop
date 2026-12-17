@@ -84,6 +84,10 @@ power.findSocket=function(id) if id==source then return socket end end
 assert(power.previewLoose(msg,source,"-",{held=true}))
 local row=power.lines["3|"..key]
 assert(row.anchor==source and row.side=="A" and row.state=="handB")
+assert(power.previewLoose(msg,source,"-",{held=false,pos={X=300,Y=4,Z=5}}))
+assert(row.state=="ground" and row.right.X==300)
+assert(power.previewLoose(msg,"-",source,{held=true,back=true}))
+assert(row.state=="backA" and row.side=="B")
 assert(not power.previewLoose(msg,source,"station",{held=false}))
 power.lineMessage({"cline","44",key,"backA","",2,3,4,0,0,0,"@jag#ElectricSocket",source})
 assert(row.anchor==source and row.side=="B" and row.state=="backA")
@@ -94,6 +98,18 @@ p.aim,p.lookYaw,p.lit=-27,65,true
 crew.light(p,{X=1,Y=2,Z=3},90)
 assert(light.rot.Pitch==-27 and light.rot.Yaw==155)
 local gear=require("gear")
+light.enabled=true -- local equipment starts lit, independent of the remote beam
+local lamp={SpotLight=light,bLightEnabled=false}
+local handheld="bp_equipment_flashlight_c"
+assert(gear.lampState(lamp,handheld)==true)
+lamp.bLightEnabled=true
+light.enabled=false
+assert(gear.lampState(lamp,handheld)==false)
+assert(gear.lampState(lamp,"bp_equipment_headlight_c")==true)
+assert(gear.lampState(lamp,"bp_equipment_flashlight_case_c")==nil)
+light.enabled=true
+lamp.bHidden=true
+assert(not gear.lampState(lamp,handheld))
 gear.observeLight(true,1)
 gear.observeLight(nil,1.25)
 assert(gear.light)

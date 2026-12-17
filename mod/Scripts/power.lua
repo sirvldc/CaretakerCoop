@@ -2715,7 +2715,10 @@ function M.previewLoose(msg,a,b,loose)
     local state=loose.held and ((loose.back and "back" or "hand")..(a=="-" and "A" or "B")) or "ground"
     local id=msg.origin.."|"..msg[3]
     local row=M.lines[id]
-    if not row then
+    -- A cable event can arrive without a fresh cline (release, packet
+    -- loss, or a late join). Do not keep the previous hand/ground state.
+    if not row or row.state~=state or row.anchor~=fixed or
+        row.side~=(a=="-" and "B" or "A") or (loose.pos and now()-row.t>.35) then
         local left,right=v,tip
         if a=="-" then left,right=tip,v end
         M.lineMessage({"cline","0",msg[3],state,"",left.X,left.Y,left.Z,right.X,right.Y,right.Z,a,b},msg.origin)
@@ -2757,6 +2760,7 @@ function M.lineMessage(m,origin)
             end
         end
     end
+    if row.state~=state or row.deck~=m[5] then row.checked,row.real=nil,nil end
     row.t,row.state,row.deck=now(),state,m[5]
     row.left={X=tonumber(m[6]),Y=tonumber(m[7]),Z=tonumber(m[8])}
     row.right={X=tonumber(m[9]),Y=tonumber(m[10]),Z=tonumber(m[11])}

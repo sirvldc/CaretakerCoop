@@ -275,6 +275,9 @@ class Gameplay(unittest.TestCase):
     def test_cable_transitions(self):
         self.lua.execute((ROOT / "tests/cable_sync.lua").read_text())
 
+    def test_actor_roster_and_deaths(self):
+        self.lua.execute((ROOT / "tests/npc_sync.lua").read_text())
+
     def test_generator_links(self):
         self.lua.execute((ROOT / "tests/generator.lua").read_text())
 

@@ -57,7 +57,7 @@ dependencies = [
 
 [[package]]
 name = "caretaker-coop"
-version = "0.4.10"
+version = "0.4.11"
 dependencies = [
  "getrandom",
  "sha2",

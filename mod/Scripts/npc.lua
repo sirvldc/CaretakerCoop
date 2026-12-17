@@ -8,9 +8,8 @@
 -- save id in both games.
 --
 -- Hits: the guest's hits on its copy are sent (npchit) and the host deals
--- them to its NPC; the host sends each NPC's health, and one dead at the
--- host stays as a wreck at the guest where the host's fell (the loot drops once, at the host, and
--- drops.lua sends it).
+-- them to its NPC. Dead remote stand-ins are hidden unless the local
+-- actor already has a ragdoll. Only the host generates loot.
 --
 -- The one who fights owns (arkiv.md pattern 4) is built but off (HANDOVER):
 -- the host hands an NPC to the guest when the guest is near it and nearer
@@ -348,6 +347,14 @@ local function tame(a, key)
     if tamed[addr] then return end
     tamed[addr] = true
     local parts = {}
+    -- The shark Blueprint applies torque from ReceiveTick even with its AI
+    -- stopped. Only the authoritative shark should compute that correction.
+    pcall(function()
+        if a:GetClass():GetFName():ToString():find("Shark",1,true) and a:IsActorTickEnabled() then
+            a:SetActorTickEnabled(false)
+            tamed[addr]="shark"
+        end
+    end)
     pcall(function()
         local c = a.Controller
         if c and c:IsValid() then
@@ -397,6 +404,7 @@ end
 untame = function(a, key)
     local addr = a:GetAddress()
     if not tamed[addr] then return end
+    if tamed[addr]=="shark" then pcall(function() a:SetActorTickEnabled(true) end) end
     tamed[addr] = nil
     pcall(function()
         local c = a.Controller
@@ -438,7 +446,7 @@ end
 -- could select a different local shark and strand a copy over the pawn.
 function M.spawnCopy(key,r)
     local s=r.buf[#r.buf]
-    if not s or now()-r.t>3 or now()<(retryAt[key] or 0) then return end
+    if (r.health and r.health<=0) or not s or now()-r.t>3 or now()<(retryAt[key] or 0) then return end
     retryAt[key]=now()+3
     local dest={X=s.x,Y=s.y,Z=s.z}
     local rot=Rot(s.pitch,s.yaw,s.roll)
@@ -491,6 +499,7 @@ local function mirror()
         if a then
             if iOwn(key) then untame(a, key) else tame(a, key) end
             wanted[a:GetAddress()] = true
+            if r and r.health and r.health<=0 then M.followHealth(key,a,r.health) end
         elseif r then
             local copy=M.spawnCopy(key,r)
             if copy then wanted[copy:GetAddress()]=true end
@@ -592,24 +601,40 @@ local function takeHit(key, dmg)
     end)
     dealing = false
     local okH, h = pcall(healthOf, a)
+    if okH and h then healthSeen[key]={h=h,at=now()} end
     log("npc: gästen träffade %s (%.0f): %s, liv nu %s", key, dmg, ok and "ok" or tostring(err), okH and tostring(h) or "?")
 end
 
 -- Follower: health only goes down, by the game's own damage.
-local function followHealth(key, a, h)
-    if not h then return end
-    if h <= 0 then
-        -- Not hidden: the host's dead creature stays where it fell (a shot-down
-        -- flyer crashed to the deck and lay there) and its place is still sent; hidden
-        -- here, the wreck was never seen by 2an (user 2026-11-25, bench 2026-11-27).
-        -- It goes when the host's list drops it.
-        if not deadKeys[key] then
-            deadKeys[key] = true
-            log("npc: %s dog hos ägaren, ligger kvar som vrak", key)
+function M.followHealth(key,a,h)
+    local dead=deadKeys[key]
+    if h<=0 then
+        if dead and dead.addr==a:GetAddress() then return end
+        local okH,mine=pcall(healthOf,a)
+        -- A real ragdoll can follow the host mesh. A live or healthless
+        -- stand-in must not remain an attackable, upright ghost or take
+        -- lethal damage locally (which can generate loot or crash Voyage).
+        local proxy=not (okH and mine and mine<=0)
+        local state={addr=a:GetAddress(),proxy=proxy}
+        if proxy then
+            state.visible=not a.bHidden
+            state.collision=okH and mine and mine>0 and a:GetActorEnableCollision()
+            a:SetActorEnableCollision(false)
+            a:SetActorHiddenInGame(true)
         end
+        deadKeys[key]=state
+        log("npc: host death %s proxy=%s",key,tostring(proxy))
         return
     end
+    if dead then
+        deadKeys[key]=nil
+        if dead.proxy and dead.addr==a:GetAddress() then
+            if dead.visible then a:SetActorHiddenInGame(false) end
+            if dead.collision then a:SetActorEnableCollision(true) end
+        end
+    end
     local okH, mine = pcall(healthOf, a)
+    if not okH or not mine or mine<=h+1 then return end
     local dt = damageType()
     if okH and mine and mine > h + 1 and dt then
         dealing = true
@@ -664,8 +689,9 @@ function M.frame()
                         break
                     end
                 end
-                s = s or buf[#buf]
+                s = s or (renderT<buf[1].st and buf[1] or buf[#buf])
                 if deadKeys[key] then
+                    if deadKeys[key].proxy then return end
                     a.Mesh:K2_SetWorldLocationAndRotation({ X = s.x, Y = s.y, Z = s.z }, Rot(s.pitch or 0, s.yaw, s.roll or 0), false, {}, true)
                     return
                 end
@@ -677,43 +703,8 @@ function M.frame()
     end
 end
 
--- A shark is saved where it was and comes back there: one that circled the boat
--- (the host aims it at the guest in the water) was at the boat again at every
--- load (2026-11-23). The host removes sharks near a boat once per load; the
--- guest hides what the host lacks. Looks for 20 s once the boats are found (a
--- shark may turn active a little later), gives up without boats after a minute.
-local CLEAR_RADIUS, CLEAR_WINDOW, CLEAR_GIVEUP = 10000, 20, 60
-local clearedAt, clearSince
-M.boats = nil                -- function returning the boats (set by main.lua)
-
-local function clearNearBoat()
-    clearSince = clearSince or now()
-    if clearedAt and now() - clearedAt > CLEAR_WINDOW then return end
-    if now() - clearSince > CLEAR_GIVEUP and not clearedAt then return end
-    local boats = M.boats and M.boats() or {}
-    if next(boats) == nil then return end
-    clearedAt = clearedAt or now()
-    local spots = {}
-    for _, b in pairs(boats) do spots[#spots + 1] = b:K2_GetActorLocation() end
-    for key, a in pairs(npcs) do
-        pcall(function()
-            if not a:IsValid() or not a:GetClass():GetFName():ToString():find("Shark", 1, true) then return end
-            local l = a:K2_GetActorLocation()
-            for _, s in ipairs(spots) do
-                local d = dist(l, s)
-                if d < CLEAR_RADIUS then
-                    log("npc: haj %s %.0f m från båten vid laddningen, tas bort", key, d / 100)
-                    npcs[key] = nil
-                    require("persist").destroy(a)
-                    return
-                end
-            end
-        end)
-    end
-end
-
--- --------------------------------------------------------------------------
-
+-- Never delete saved host sharks on load. The guest mirrors the host
+-- roster, including sharks beside a boat.
 function M.init(netModule, logFn, localPCFn, nowFn, consoleFn, host)
     net, log, localPC, now, console, isHost = netModule, logFn, localPCFn, nowFn, consoleFn, host
 end
@@ -722,7 +713,7 @@ function M.reset()
     npcs, lastScan, lastList, remote, hostList, hostListAt = {}, -100, -100, {}, nil, nil
     copies, tamed, hidden, retryAt, clockOffset = {}, {}, {}, {}, {}
     owner, lastSwitch, healthSeen, deadKeys = {}, {}, {}, {}
-    clearedAt, clearSince = nil, nil
+    M.rosterSeq=nil
     M.stoppedSpawners = {}
     M.hostSpent = {}
     M.aloneSp, M.aloneConsumed, M.aloneOwn = {}, {}, {}
@@ -749,7 +740,6 @@ function M.tick()
     scan()
     if isHost then
         pcall(M.sendSpent)
-        clearNearBoat()
         sendAll()
         local ok, err = pcall(hunt)
         if not ok then log("npc-jakt-fel: %s", tostring(err)) end
@@ -774,6 +764,14 @@ function M.tick()
     end
 end
 
+function M.rejoin(slot)
+    if slot~=1 or isHost then return end
+    M.rosterSeq=nil
+    for key,r in pairs(remote) do
+        r.seq,r.buf,r.relaxedAt=nil,{},nil
+        clockOffset[key]=nil
+    end
+end
 function M.handle(msg)
     local kind = msg[1]
     if kind == "npcspent" then
@@ -825,19 +823,29 @@ function M.handle(msg)
             local v=tonumber(msg[i])
             if not v or v~=v or math.abs(v)>1e8 then return true end
         end
-        local st = tonumber(msg[10]) or now()
+        local seq,st,roll=tonumber(msg[2]),tonumber(msg[10]),tonumber(msg[12] or 0)
+        if not seq or not st or not roll or math.abs(roll)>1e5 or math.abs(st)>1e12 then return true end
+        local prior=remote[key]
+        if (prior and prior.seq and seq<=prior.seq) or
+            (M.rosterSeq and seq<=M.rosterSeq and not (hostList and hostList[key])) then return true end
+        if prior and prior.buf[#prior.buf] and st<=prior.buf[#prior.buf].st then
+            if st<prior.buf[#prior.buf].st then prior.buf,clockOffset[key]={},nil
+            else table.remove(prior.buf) end
+        end
         local off = now() - st
         if not clockOffset[key] or off < clockOffset[key] then clockOffset[key] = off end
         local r = remote[key] or { buf = {}, class = msg[4] }
         remote[key] = r
-        r.class, r.t = msg[4], now()
+        r.class,r.t,r.seq=msg[4],now(),seq
         r.buf[#r.buf + 1] = { st = st, off = off, x = tonumber(msg[5]), y = tonumber(msg[6]), z = tonumber(msg[7]),
             yaw = tonumber(msg[8]) or 0, pitch = tonumber(msg[9]) or 0, roll = tonumber(msg[12]) or 0 }
         while #r.buf > 20 do table.remove(r.buf, 1) end
         local h = tonumber(msg[11])
         if h then
             local a = actorFor(key)
-            if a then followHealth(key, a, h) end
+            r.health=h
+            if a then M.followHealth(key,a,h)
+            elseif h>0 then deadKeys[key]=nil end
         end
         return true
     elseif kind == "npchit" then
@@ -864,9 +872,15 @@ function M.handle(msg)
         return true
     elseif kind == "npcs" then
         if isHost then return true end
+        local seq=tonumber(msg[2])
+        if not seq or M.rosterSeq and seq<=M.rosterSeq then return true end
+        M.rosterSeq=seq
         local list = {}
         for key in (msg[3] or ""):gmatch("[^,]+") do list[key] = true end
-        for key in pairs(remote) do if not list[key] then M.retire(key) end end
+        for key,r in pairs(remote) do
+            if r.seq and r.seq>seq then list[key]=true
+            elseif not list[key] then M.retire(key) end
+        end
         hostList, hostListAt = list, now()
         return true
     end

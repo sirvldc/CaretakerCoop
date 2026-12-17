@@ -24,6 +24,13 @@ Place the distribution's `ue.zip` next to `launcher.py` for offline loader tests
 
 The ordinary build is for developers. See [EPIC.md](EPIC.md) for the distribution build and opt-in online commands.
 
+## Boat, light, cable and enemy replication in 0.4.11
+
+- Ran the Steam guest on build 27464364 with an isolated checkpoint, an instrumented origin log and a scripted LAN host. The fixture sent 110 cm heave, 6 degrees pitch, 10 degrees roll, isolated spikes, a 4.43 second gap and bad positions immediately after the gap. The largest logged step along a hull axis was 13.12 cm. The fixture used zero throttle. Natural storms under power still need a two-player test.
+- The guest logged seven confirmed electrical pairs and seven spans, four visible remote beam activations at intensity 6000, and a shark spawn followed by a host death and retirement. The log showed no mod error or crash. Original save hashes matched. The test did not measure perceived brightness, physical route fidelity or damage on a healthless copy.
+- Run `python tests/test_project.py` for stale and duplicate boat messages, handheld visibility, quick generator rebuilds, a delayed unplug acknowledgement, cable release and actor death ordering. The mounted wire variants and handheld light sender were checked with Lua fixtures. Real Steam replay supplied the remote beam flag.
+- Four Lua VMs and four Rust bridges exercised a 100 m simulated trip, a turn, helm contention, the final inventory stack, construction, fabrication and power. The loopback simulated relay carried a 385,383-byte checkpoint through a 96 kB/s downstream with a worst measured round trip of 79 ms over 150 probes. These local numbers do not predict internet latency.
+
 ## Electrical cable hotfix in 0.4.10
 
 The Steam build 27464364 crash in a 0.4.9 guest occurred after an electrical extender changed from connected to held. Matching the UE4SS symbols and same-build object dump located the native call in VoyageMiscBlueprintFunctionLibrary.ConnectCable. Lua could not catch the invalid memory write. The mod no longer calls that function. New remote leads use socket connections and a separate collision-free span. A later guest can request the original player's connections during the sliced scan.

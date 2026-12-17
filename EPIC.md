@@ -1,8 +1,8 @@
-# Online games in CaretakerCoop 0.4.10
+# Online games in CaretakerCoop 0.4.11
 
 ## Players
 
-Use the [Windows release](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.10) on each PC. **Online** and **Public** are enabled by default. See [Host and Join](README.md#play-over-the-internet) for instructions. There are no configuration fields to fill in. Epic Connect authenticates a device user automatically. Two launchers under one Windows account may reuse the same identity.
+Use the [Windows release](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.11) on each PC. **Online** and **Public** are enabled by default. See [Host and Join](README.md#play-over-the-internet) for instructions. There are no configuration fields to fill in. Epic Connect authenticates a device user automatically. Two launchers under one Windows account may reuse the same identity.
 
 On first use the launcher downloads Epic's Windows runtime, its license and notices to `%LOCALAPPDATA%\CaretakerCoop\Epic`. It checks each file against a pinned SHA-256 digest. The x64 SDK version is 1.20.1.3. If setup fails, check internet access and retry. Never disable security software to install a mod.
 
@@ -12,7 +12,7 @@ The [Epic P2P interface](https://dev.epicgames.com/docs/api-ref/interfaces/p-2-p
 
 ### Crew display
 
-Your optional display name is shared with the other seats after you join. Epic does not verify this name. Use up to 16 ASCII letters, numbers, spaces, underscores or hyphens. Public discovery separates 0.4.10 from older protocol versions.
+Your optional display name is shared with the other seats after you join. Epic does not verify this name. Use up to 16 ASCII letters, numbers, spaces, underscores or hyphens. Public discovery separates 0.4.11 from older protocol versions.
 
 ## Recovery
 

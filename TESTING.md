@@ -24,6 +24,13 @@ Place the distribution's `ue.zip` next to `launcher.py` for offline loader tests
 
 The ordinary build is for developers. See [EPIC.md](EPIC.md) for the distribution build and opt-in online commands.
 
+## Boat handoff, mounted cables, personal lights and enemy lifetimes in 0.4.12
+
+- Ran the Steam guest on build 27464364 with an isolated checkpoint and a scripted host. The fixture added a log of the starting boat pose, then sent wave motion, a gap and position spikes. The largest logged step along a hull axis was 15 cm and the largest rotation step was 0.675 degrees. The log showed seven confirmed electrical pairs with seven replacement spans, four visible flashlight activations at intensity 6000, and a shark spawn, death and retirement. There were no mod errors. Original save hashes matched afterward.
+- Ran `python tests/swarm_world.py --steam` with a scripted guest in a copied world containing Growth enemies. Position samples had to identify the right particle lifetime before the guest asked for removal. The Steam host confirmed one death and ignored duplicate and late requests. The local harness closed only this test profile after collecting the messages.
+- Run `python tests/test_project.py` for late pitch and roll, handoff velocity and delayed passenger lift, mounted sockets with missing counterparts, hidden beams and aim wraparound, delayed native shark listings and swarm index reuse. Lua fixtures exercise the mounted socket and personal light sender cases. The Steam guest replay measures the receiving side. Light appearance, hand placement and physical cable shape still need visual comparison across PCs.
+- Four Lua VMs and four Rust bridges tested sailing 100 m, turning 90 degrees, helm contention, concurrent withdrawals, construction, fabrication and power. LAN tests covered outages, planned and unplanned migration, and loss of a backup. The simulated relay carried 385,383 bytes through a 96 kB/s downstream with a worst measured round trip of 47 ms over 199 probes. These local results do not predict internet latency.
+
 ## Boat, light, cable and enemy replication in 0.4.11
 
 - Ran the Steam guest on build 27464364 with an isolated checkpoint, an instrumented origin log and a scripted LAN host. The fixture sent 110 cm heave, 6 degrees pitch, 10 degrees roll, isolated spikes, a 4.43 second gap and bad positions immediately after the gap. The largest logged step along a hull axis was 13.12 cm. The fixture used zero throttle. Natural storms under power still need a two-player test.

@@ -262,3 +262,19 @@ assert(created==2 and removed==1 and moved==21)
 model.handle({"gear","1","-"})
 model.show()
 assert(removed==2)
+
+for _,cls in ipairs({"BP_Equipment_Flashlight_C","BP_Equipment_Headlight_C",
+    "BP_Equipment_UVLight_Headlight_C","BP_Equipment_LightLancer_Headlight_C"}) do
+    assert(power.personalLight(cls),cls)
+end
+assert(not power.personalLight("BP_Module_Floodlight_C"))
+local samples={{t=1,x=0,y=0,z=0,yaw=2,deck="b",aim=-5,turn=179},
+               {t=1.2,x=5,y=0,z=0,yaw=3,deck="b",aim=25,turn=-179}}
+local mid=crew.sample(samples,1.1)
+assert(math.abs(mid.aim-10)<.01 and math.abs(mid.turn-180)<.01)
+samples[2].aim=nil
+assert(crew.sample(samples,1.15).aim==-5 and crew.sample(samples,1.2).aim==nil)
+light.enabled=false
+p.aim,p.lookYaw,p.lit=12,23,true
+crew.light(p,{X=1,Y=2,Z=3},90)
+assert(light.enabled,"locally hidden beam needs repair")

@@ -58,3 +58,34 @@ actor.gone=false
 pose(1,25)
 list(2)
 assert(n==2)
+
+-- A native shark in the guest save can stream in before the host lists it.
+-- Reuse it instead of creating a second healthless combatant.
+npc.reset()
+actor.gone,actor.ticking,actor.collision,actor.bHidden=false,true,true,false
+actor.Controller={IsValid=function()return true end,SetActorTickEnabled=function()end}
+function actor:GetComponentByClass()
+    return {PersistentUniqueId=7,IsValid=function()return true end}
+end
+package.loaded.native.all=function(cls)
+    if cls=="VoyageNPCBaseCharacter" then return {actor} end
+    return {}
+end
+list(1,"")
+assert(actor.bHidden and not actor.ticking)
+pose(2,25)
+list(3)
+assert(n==2 and actor.collision and not actor.bHidden and not actor.ticking,
+    "host listing must restore native shark without a duplicate or local torque")
+list(4,"")
+assert(actor.bHidden and not actor.collision and not actor.gone)
+pose(5,25)
+list(6)
+assert(n==2 and not actor.bHidden and not actor.ticking)
+package.loaded.native.all=function(cls)
+    if cls=="VoyageNPCBaseCharacter" then error("transient enumeration failure") end
+    return {}
+end
+pose(7,25)
+list(8)
+assert(n==2,"failed scan created duplicate shark")

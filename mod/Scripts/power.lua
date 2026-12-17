@@ -1046,6 +1046,13 @@ local function resetModuleStates()
 end
 resetModuleStates()
 
+-- Personal equipment can share a save ID across peers. Desired module
+-- state is not the final light output. Only crew poses carry player lights.
+function M.personalLight(cls)
+    return cls=="BP_Equipment_Flashlight_C" or
+        cls:match("^BP_Equipment_[%w_]*Headlight_C$")~=nil
+end
+
 local function listModuleStates()
     if not MS.slice then
         if now() - MS.lastList < MS.LIST_SECONDS then return end
@@ -1074,7 +1081,7 @@ local function listModuleStates()
             if not near or a:IsA(character) then return end
             -- Headlamps belong to players. A save ID can refer to the
             -- other player's own equipment in a copied world.
-            if className(a)=="BP_Equipment_Headlight_C" then return end
+            if M.personalLight(className(a)) then return end
             -- Levers, throttle and wheel have their own sync (switch, boat.lua).
             local cls = a:GetClass():GetFName():ToString()
             if cls:find("Generic_Switch", 1, true) or cls:find("BP_Throttle", 1, true) or cls:find("BP_Steering", 1, true) then return end
@@ -1107,7 +1114,7 @@ local function handleModuleState(msg)
     local key, st = msg[3], tonumber(msg[4])
     if not st then return end
     local a = resolve(key)
-    if a and className(a)=="BP_Equipment_Headlight_C" then return end
+    if a and M.personalLight(className(a)) then return end
     local m = a and a:GetComponentByClass(StaticFindObject(MODULE_CLASS))
     if not (m and m:IsValid()) then log("maskin %s finns inte här", key) return end
     MS.seen[key] = st
@@ -1941,7 +1948,7 @@ local function sendSnapshot()
             if not (a and a:IsValid()) or m:GetFullName():find("Default__", 1, true) then return end
             local cls = a:GetClass():GetFName():ToString()
             if cls:find("Generic_Switch", 1, true) or cls:find("BP_Throttle", 1, true) or cls:find("BP_Steering", 1, true)
-                or cls:find("FirstPersonCharacter", 1, true) or cls=="BP_Equipment_Headlight_C" then return end
+                or cls:find("FirstPersonCharacter", 1, true) or M.personalLight(cls) then return end
             batch[#batch + 1] = keyOf(a) .. "=" .. m:GetDesiredModuleState()
             machines = machines + 1
             if #batch >= CHARGE_BATCH then net.send("mstates", table.concat(batch, ";")) batch = {} end
@@ -2978,7 +2985,7 @@ function M.handle(msg)
                 local a = resolve(key)
                 local m = a and a:GetComponentByClass(StaticFindObject(MODULE_CLASS))
                 if not (m and m:IsValid()) then return end
-                if className(a)=="BP_Equipment_Headlight_C" then return end
+                if M.personalLight(className(a)) then return end
                 MS.seen[key] = tonumber(st)
                 if m:GetDesiredModuleState() ~= tonumber(st) then
                     m:SetDesiredModuleState(tonumber(st))

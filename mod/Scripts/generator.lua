@@ -28,14 +28,25 @@ local function wired(s)
     local lib=StaticFindObject("/Script/Voyage.Default__VoyageMiscBlueprintFunctionLibrary")
     return valid(lib:GetCableFromSocket(s))
 end
+local function hasMount(s)
+    return valid(s) and s.MountedCable and valid(s.MountedCable:Get())
+end
 local function target(s)
     if not valid(s) or not generators[class(s)] or wired(s) then return end
     local b=s:GetConnectedSocket()
     if not valid(b) then
-        if not s:IsSocketConnectedOrHasCable() then return "-" end
+        -- The native connected-or-cabled query excludes MountedCable.
+        -- While streaming or rebuilding, the peer socket can be missing.
+        if not hasMount(s) and not s:IsSocketConnectedOrHasCable() then return "-" end
         return
     end
     if wired(b) then return end
+    if hasMount(s) or hasMount(b) then
+        local left=s.MountedCable and s.MountedCable:Get()
+        local right=b.MountedCable and b.MountedCable:Get()
+        if not valid(left) or not valid(right) or left:GetAddress()~=right:GetAddress()
+            or left.bSectionBuilding or (left.BuiltSections or 0)<1 then return end
+    end
     local back=b:GetConnectedSocket()
     if valid(back) and back:GetAddress()==s:GetAddress() then return key(b) end
 end
@@ -62,21 +73,20 @@ local function mounted(s)
     local m=s.MountedCable and s.MountedCable:Get()
     if valid(m) and electric[m:GetClass():GetFName():ToString()] then return m end
 end
-local function hasMount(s)
-    return valid(s) and s.MountedCable and valid(s.MountedCable:Get())
-end
 local function apply(s,old,want)
     if old==want then return true end
     local b
     if want~="-" then
         b=power.findSocket(want)
-        if not valid(b) or key(b)~=want or wired(b) or b:IsSocketConnectedOrHasCable() then return end
+        if not valid(b) or key(b)~=want or wired(b) or hasMount(b) or b:IsSocketConnectedOrHasCable() then return end
         local aPos,bPos=s:K2_GetComponentLocation(),b:K2_GetComponentLocation()
         if (aPos.X-bPos.X)^2+(aPos.Y-bPos.Y)^2+(aPos.Z-bPos.Z)^2>5000^2 then return end
         if not s:IsValidConnection(b) then return end
     end
     if old~="-" then
-        if not valid(power.findSocket(old)) then return end
+        local other=power.findSocket(old)
+        local connected=s:GetConnectedSocket()
+        if not valid(other) or not valid(connected) or other:GetAddress()~=connected:GetAddress() then return end
         local m=mounted(s)
         if m then
             local dest=mounted(s:GetConnectedSocket())
@@ -91,7 +101,13 @@ local function apply(s,old,want)
         end
         if target(s)~="-" then return end
     end
-    if b then s:EstablishConnection(b,2) end
+    if b then
+        -- Removal can trigger callbacks that occupy either endpoint.
+        if not valid(s) or not valid(b) or hasMount(s) or hasMount(b)
+            or s:IsSocketConnectedOrHasCable() or b:IsSocketConnectedOrHasCable()
+            or not s:IsValidConnection(b) then return end
+        s:EstablishConnection(b,2)
+    end
     return target(s)==want
 end
 -- The native wire can be gone after a rebuild. A presentation-only span

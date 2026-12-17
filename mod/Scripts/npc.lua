@@ -60,35 +60,6 @@ local function keyOf(a)
     return "p" .. pathOf(a)
 end
 
--- Active = ticking and possessed; the level also holds idle templates.
-local function scan()
-    if now() - lastScan < SCAN_SECONDS then return end
-    lastScan = now()
-    local ok, found = pcall(native.all, NPC_CLASS, 0x10)
-    local fresh = {}
-    for _, a in ipairs((ok and found) or {}) do
-        pcall(function()
-            if not a:IsValid() or a:GetFullName():find("Default__", 1, true) then return end
-            local addr = a:GetAddress()
-            local active = tamed[addr] or (a:IsActorTickEnabled() and a.Controller and a.Controller:IsValid())
-            if active and hidden[addr] and tamed[addr] and hostList then
-                local key=keyOf(a)
-                if hostList[key] and not copies[key] then
-                    a:SetActorHiddenInGame(false)
-                    a:SetActorEnableCollision(true)
-                    a:SetActorTickEnabled(true)
-                    hidden[addr]=nil
-                end
-            end
-            if active and not hidden[addr] then fresh[keyOf(a)] = a end
-        end)
-    end
-    for key in pairs(fresh) do
-        if not npcs[key] then log("npc: %s (%s) aktiv", key, fresh[key]:GetClass():GetFName():ToString()) end
-    end
-    npcs = fresh
-end
-
 local HEALTH_ATTR = 8          -- EVoyageAttributeType Health (death.lua)
 local HEALTH_EVERY = 0.5
 
@@ -97,6 +68,44 @@ local function healthOf(a)
     local h, m = {}, {}
     if not a:GetHealth(h, m) or not ((tonumber(m.MaxHealth) or 0) > 0) then return nil end
     return tonumber(h.Health)
+end
+
+-- Active = ticking and possessed; the level also holds idle templates.
+local function scan()
+    if now() - lastScan < SCAN_SECONDS then return end
+    lastScan = now()
+    local ok, found = pcall(native.all, NPC_CLASS, 0x10)
+    if not ok or not found then return end
+    local fresh,standins = {},{}
+    for _,path in pairs(copies) do standins[path]=true end
+    for _, a in ipairs(found) do
+        pcall(function()
+            if not a:IsValid() or a:GetFullName():find("Default__", 1, true) then return end
+            if standins[pathOf(a)] then return end
+            local addr = a:GetAddress()
+            local active = tamed[addr] or (a:IsActorTickEnabled() and a.Controller and a.Controller:IsValid())
+            local saved=hidden[addr]
+            if saved and saved.path~=pathOf(a) then
+                hidden[addr],tamed[addr],saved=nil,nil,nil
+                active=a:IsActorTickEnabled() and a.Controller and a.Controller:IsValid()
+            end
+            if saved and hostList and hostList[saved.key] and not copies[saved.key] and
+                keyOf(a)==saved.key and (healthOf(a) or 0)>0 then
+                a:SetActorHiddenInGame(false)
+                a:SetActorEnableCollision(saved.collision)
+                a:SetActorTickEnabled(tamed[addr]~="shark")
+                if not tamed[addr] and a.Controller and a.Controller:IsValid() then
+                    a.Controller:SetActorTickEnabled(true)
+                end
+                hidden[addr],active=nil,true
+            end
+            if active and not hidden[addr] then fresh[keyOf(a)] = a end
+        end)
+    end
+    for key in pairs(fresh) do
+        if not npcs[key] then log("npc: %s (%s) aktiv", key, fresh[key]:GetClass():GetFName():ToString()) end
+    end
+    npcs = fresh
 end
 
 local function myRole() return isHost and "host" or "guest" end
@@ -423,7 +432,10 @@ end
 local function hide(a, key)
     local addr = a:GetAddress()
     if hidden[addr] then return end
-    hidden[addr] = true
+    local dead=deadKeys[key]
+    local collision=a:GetActorEnableCollision()
+    if dead and dead.addr==addr and dead.collision then collision=true end
+    hidden[addr] = {key=key,path=pathOf(a),collision=collision}
     pcall(function() if a.Controller and a.Controller:IsValid() then a.Controller:SetActorTickEnabled(false) end end)
     pcall(function() a:SetActorTickEnabled(false) end)
     pcall(function() a:SetActorEnableCollision(false) end)
@@ -461,7 +473,7 @@ end
 
 function M.retire(key)
     local path=copies[key]
-    copies[key],remote[key],clockOffset[key],deadKeys[key],retryAt[key]=nil,nil,nil,nil,nil
+    copies[key],remote[key],clockOffset[key],retryAt[key]=nil,nil,nil,nil
     if not path then
         -- A native actor can also have been following the host. Retire
         -- its presentation without destroying the game's saved object.
@@ -470,8 +482,10 @@ function M.retire(key)
             hide(a,key)
             npcs[key]=nil
         end
+        deadKeys[key]=nil
         return
     end
+    deadKeys[key]=nil
     local a=StaticFindObject(path)
     if a and a:IsValid() then
         local addr=a:GetAddress()
@@ -880,6 +894,12 @@ function M.handle(msg)
         for key,r in pairs(remote) do
             if r.seq and r.seq>seq then list[key]=true
             elseif not list[key] then M.retire(key) end
+        end
+        for _,saved in pairs(hidden) do
+            if list[saved.key] and not (hostList and hostList[saved.key]) then
+                lastScan=-100
+                break
+            end
         end
         hostList, hostListAt = list, now()
         return true

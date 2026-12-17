@@ -137,3 +137,18 @@ assert(out.swd[4]==original and out.swn[16]~=original and host.attempts==5)
 host:receive({"swk","4","243",original})
 host:tick()
 assert(host.attempts==5 and host.alive)
+
+-- The same slot is now a different enemy. Replayed messages from
+-- earlier lives must not move, kill or spawn a fresh replacement.
+guest:receive(out.swn)
+guest:tick()
+local current=out.swn[16]
+local before=guest.spawns
+guest:receive(first)
+assert(guest.spawns==before and guest.alive,"stale spawn replaced current swarm")
+guest:receive({"swp","20","243=12000,0,0,"..original})
+assert(guest.spawns==before,"drift correction from another lifetime")
+guest:receive({"swd","21","243",current})
+guest:receive(out.swn)
+assert(not guest.alive and guest.spawns==before,"late catchup resurrected dead particle")
+assert(out.swp[3]:find(","..current.."$",1),"movement has no lifetime")

@@ -18,7 +18,9 @@ class Guest(Peer):
             self.steps.add("tracked")
         if self.target and kind == "swp":
             if any(
-                row.startswith(self.target[0] + "=") for row in fields[0].split(";")
+                row.startswith(self.target[0] + "=")
+                and row.endswith("," + self.target[1])
+                for row in fields[0].split(";")
             ):
                 if "confirmed" not in self.steps:
                     self.samples += 1

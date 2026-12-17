@@ -56,6 +56,21 @@ local function scenario(host,fixed,dock,race)
     tick() tick()
     if host then
         assert(sent[1][3]==b.k)
+        -- MountedCable can be valid before GetConnectedSocket resolves.
+        -- Never sacrifice the current line to a partially loaded destination.
+        local placeholder={IsValid=function()return true end}
+        c.MountedCable={Get=function() return placeholder end}
+        recv(c.k,1,b.k)
+        assert(a.other==b,"must not remove the working wire for a mounted destination")
+        c.MountedCable=nil
+        local original=a.MountedCable
+        a.MountedCable={Get=function() return placeholder end}
+        a.other=nil
+        local previous=#sent
+        for i=1,23 do tick() end
+        assert(#sent==previous,"mounted-only is unknown, not unplugged")
+        a.other,a.MountedCable=b,original
+        tick() tick()
         recv("-",1,b.k)
         assert(not a.other)
         recv(b.k,2,"-")

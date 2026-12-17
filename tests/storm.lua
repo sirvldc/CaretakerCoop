@@ -102,3 +102,25 @@ boat.handle({"boat","104","id54","114000","86000","4050","-78","0","72",
 assert(remote.id54.seq==103)
 send(105,4052)
 assert(remote.id54.seq==105 and remote.id54.buf[#remote.id54.buf].roll==0)
+
+-- Position outliers must not leak into the velocity used at helm handoff.
+local good={X=1200,Y=400,Z=-155,W=-31}
+local function speed(x,y,z,w,prev,held)
+    return boat.safeMotion({X=x,Y=y,Z=z,W=w},prev,held)
+end
+local v=speed(100000,-55000,31000,5000,good)
+assert(v.X==1200 and v.Y==400 and v.Z==0 and v.W==0)
+v=speed(900,200,81000,24,good)
+assert(v.X==900 and v.Y==200 and v.Z==0 and v.W==24)
+v=speed(100,200,43,23,good,true)
+assert(v.X==0 and v.Y==0 and v.Z==0 and v.W==0)
+v=speed(99000,0,-99000,-200)
+assert(v.X==0 and v.Y==0 and v.Z==0 and v.W==0)
+local waves={pose(0,0),pose(20,.05)}
+waves[1].roll,waves[2].roll=179,-179
+waves[1].pitch,waves[2].pitch=0,1.5
+local late=boat.rawSample("k",waves,.10)
+assert(math.abs(late.roll+177)<.01 and math.abs(late.pitch-3)<.01)
+assert(boat.rawSample("k",waves,.50).pitch<=4.51)
+assert(boat.passengerImpulse(3500,420,.15)==420)
+assert(not boat.passengerImpulse(520,420,.02) and not boat.passengerImpulse(4000,420,1.5))

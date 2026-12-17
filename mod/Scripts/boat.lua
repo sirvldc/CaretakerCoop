@@ -299,6 +299,19 @@ end
 -- Taking over, the hull gets the speed the other game last sent: the follower's
 -- hull is stilled every frame, and the boat stopped dead at each change of
 -- owner (user 2026-11-19).
+-- Keep the measured handoff velocity inside the same envelope as hull
+-- playback. The upright correction and waves run on the next owner too.
+-- A pose rejected downstream must not leave a huge velocity in the EMA.
+function M.safeMotion(v,prev,held)
+    if held then return {X=0,Y=0,Z=0,W=0} end
+    local x,y=v.X,v.Y
+    if x*x+y*y>2700^2 then
+        x,y=prev and prev.X or 0,prev and prev.Y or 0
+    end
+    return {X=x,Y=y,Z=math.abs(v.Z)<=700 and v.Z or 0,
+        W=math.abs(v.W)<=75 and v.W or 0}
+end
+
 local function inheritMotion(key, actor)
     local r = remote[key]
     local b = body(actor)
@@ -390,6 +403,7 @@ local function measure(key, l, r, t)
         v.Z = p.v.Z * (1 - k) + (l.Z - p.l.Z) / dt * k
         v.W = p.v.W * (1 - k) + wrap(r.Yaw - p.yaw) / dt * k
     end
+    v=M.safeMotion(v,p and p.v,hold[key]~=nil)
     lastSent[key] = { t = t, l = { X = l.X, Y = l.Y, Z = l.Z }, yaw = r.Yaw, v = v }
     return v, { Z = v.W }
 end
@@ -642,7 +656,7 @@ local function sample(key, buf)
     -- in a load (1.7 s between sends) the line ran on 1.8 s, the boat drifted 13.5 m,
     -- snapped back, and the guest standing on it fell into the hull (bench 2026-12-12).
     local last = buf[#buf]
-    local okF, x, y, yaw = pcall(fitLine, buf, last and math.min(renderT, last.st + 0.3) or renderT)
+    local okF, x, y, yaw = pcall(fitLine, buf, last and math.min(renderT, last.st + 0.10) or renderT)
     if okF and x and (x-p.x)^2+(y-p.y)^2<120^2 and math.abs(wrap(yaw-p.yaw))<4 then
         p.x,p.y,p.yaw=x,y,yaw
     end
@@ -672,8 +686,10 @@ function M.rawSample(key, buf, renderT)
             return value+ahead*math.max(-rate,math.min(rate,delta/span))
         end
         return {x=predict(last.x,last.x-prev.x,2400),y=predict(last.y,last.y-prev.y,2400),
-            z=predict(last.z,last.z-prev.z,600),pitch=last.pitch,
-            yaw=predict(last.yaw,wrap(last.yaw-prev.yaw),60),roll=last.roll}
+            z=predict(last.z,last.z-prev.z,600),
+            pitch=predict(last.pitch,wrap(last.pitch-prev.pitch),45),
+            yaw=predict(last.yaw,wrap(last.yaw-prev.yaw),60),
+            roll=predict(last.roll,wrap(last.roll-prev.roll),45)}
     end
     return last
 end
@@ -956,6 +972,9 @@ local function follow(key, actor, s)
         end
         placedCount.prev = p
     else
+        -- Pose equality does not imply zero angular velocity. A stationary
+        -- follower can still receive a local righting impulse between packets.
+        if not s.held then stillBody(actor,true) end
         placedCount.skipped = placedCount.skipped + 1
     end
     -- Also when the placement is skipped: a still boat at the quay skips every
@@ -1800,7 +1819,7 @@ local function endCarry()
     if carry.frames > 5 then
         log("luftburen på båten: %d bildrutor, buren %.0f cm", carry.frames, carry.dist)
     end
-    carry.key, carry.frames, carry.dist = nil, 0, 0
+    carry.key, carry.frames, carry.dist, carry.liftAt = nil, 0, 0, nil
 end
 
 local function boatUnder(pawn)
@@ -1821,6 +1840,10 @@ local function setImpart(cm, addr, on)
     impartFor, impartOn = addr, on
     cm.bImpartBaseVelocityX, cm.bImpartBaseVelocityY, cm.bImpartBaseVelocityZ = on, on, on
     cm.bImpartBaseAngularVelocity=on
+end
+
+function M.passengerImpulse(z,jump,elapsed)
+    if elapsed<=.22 and z>math.max(900,jump*1.5) then return math.max(0,jump) end
 end
 
 local function carryAirborne()
@@ -1849,11 +1872,14 @@ local function carryAirborne()
     end
     local b = M.find(carry.key)
     if not b then endCarry() return end
-    if carry.frames==0 and M.peerControls(carry.key) then
-        local v,cap=cm.Velocity,math.max(900,(cm.JumpZVelocity or 0)*1.5)
-        if v.Z>cap then
+    -- A second physics tick can impart the kick after we lose the floor.
+    carry.liftAt=carry.liftAt or now()
+    if M.peerControls(carry.key) and now()-carry.liftAt<=.22 then
+        local v=cm.Velocity
+        local cap=M.passengerImpulse(v.Z,cm.JumpZVelocity or 0,now()-carry.liftAt)
+        if cap then
             log("deck: suppressed upward impulse %.0f cm/s",v.Z)
-            cm.Velocity={X=v.X,Y=v.Y,Z=math.max(0,cm.JumpZVelocity or 0)}
+            cm.Velocity={X=v.X,Y=v.Y,Z=cap}
         end
     end
     local kml = UEHelpers.GetKismetMathLibrary()
@@ -2415,7 +2441,7 @@ function M.handle(msg)
     remote[key] = {
         relaxedAt=prev and prev.relaxedAt,
         seq = seq or 0, t = now(), buf = buf, throttle = tonumber(msg[17]), steer = tonumber(msg[18]),
-        v = (n[10] and n[11] and n[12]) and { X = n[10], Y = n[11], Z = n[12], W = n[13] or 0 } or nil,
+        v = M.safeMotion({X=n[10],Y=n[11],Z=n[12],W=n[13]},prev and prev.v,msg[19]=="1"),
         anchors = msg[14] == "1", driving = msg[15] == "1",
         -- Kept across messages: reset with each one, the follower lifted the
         -- anchors 20 times a second (2026-11-18).

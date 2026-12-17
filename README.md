@@ -1,16 +1,18 @@
-# CaretakerCoop 0.4.11
+# CaretakerCoop 0.4.12
 
-[**Download the Windows launcher**](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.11/CaretakerCoop-Windows-x64.exe) · [Release files and checksums](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.11) · [Report a bug](https://github.com/sirvldc/CaretakerCoop/issues)
+[**Download the Windows launcher**](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.12/CaretakerCoop-Windows-x64.exe) · [Release files and checksums](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.12) · [Report a bug](https://github.com/sirvldc/CaretakerCoop/issues)
 
 Play with up to three friends online or on a trusted LAN. The launcher includes the Rust networking bridge, Lua mod and UE4SS. No Python, Rust or separate mod loader installation is required. This experimental Windows executable has no Authenticode certificate. Keep your security protections enabled and use a disposable world.
 
 **Experimental four-seat build for The Last Caretaker on Windows x64.** This unofficial mod targets Steam app 1783560, build 27464364, Unreal Engine 5.8. The launcher checks the Steam build before installation. Read [the test record](TESTING.md) before trusting a world to this build. A full multi-PC playthrough is still outstanding.
 
-## Playing together on 0.4.11
+## Playing together on 0.4.12
 
-Use 0.4.11 on every PC. This version filters sudden vertical and angular boat jumps, recognizes handheld flashlights, and handles thin and thick generator leads. The host keeps saved sharks beside boats. Guests hide dead stand-ins and ignore outdated enemy poses. Some summoned copies still lack combat health.
+Use 0.4.12 on every PC. Swarm positions now include an enemy lifetime so a delayed update cannot move a replacement enemy. Guests can reuse a saved shark when the host lists it again. Some summoned copies still lack combat health.
 
- An electrical lead disconnected and reattached on 0.4.9 could crash the guest. The player laying a new lead keeps its native cable. Other players link available, compatible sockets and see a straight span between them. The original cable can have a different shape. The replica has no physical cable to grab or refund.
+Boat steering handoffs filter velocity spikes. On a late packet, guests briefly predict wave motion and guard the rider against upward launches. Generator sync waits for mounted connectors to resolve before replacing a working link. Personal lights stay independent of shared power updates and remote beams turn with the player.
+
+An electrical lead disconnected and reattached on 0.4.9 could crash the guest. The player laying a new lead keeps its native cable. Other players link available, compatible sockets and see a straight span between them. The original cable can have a different shape. The replica has no physical cable to grab or refund.
 
 The host sends migration checkpoints in small pieces alongside movement and interactions. The initial download still transfers the whole world before joining. A new checkpoint becomes eligible for migration after the receiver verifies its hash. If the host disappears mid-transfer, recovery uses the last complete checkpoint.
 
@@ -21,7 +23,7 @@ Remote headlamps now cast a spotlight with the player's aim. Held electrical lea
 
 On a moving boat, Escape holds your position relative to the deck while the game continues. The host now tracks swarm deaths separately for each enemy that uses a slot. Joining players receive the current swarm templates. Missing shark copies spawn at host coordinates. The mod also attempts to restore missing basketballs and supported attached deck containers. If a battery lead is missing locally, a visual cable can show the other player's interaction. That visual alone does not carry electricity.
 
-Reopen the launcher on every PC before joining. **Launchers from 0.4.2 through 0.4.10 update automatically.** Online discovery separates versions so everyone uses the same interaction and item messages. Use the same version on LAN too.
+Reopen the launcher on every PC before joining. **Launchers from 0.4.2 through 0.4.11 update automatically.** Online discovery separates versions so everyone uses the same interaction and item messages. Use the same version on LAN too.
 
 - To try a lower ping with trusted friends, turn off **Public** on both PCs and check **Direct P2P (shares IP)** before hosting or joining by invitation. This reveals your IP address to peers. Epic can fall back to a relay. Leave it off to keep using relays. Public games always use relays.
 - Enter an optional display name before hosting or joining. Teammate names and distances appear by default, even through walls. Off-screen markers show direction and elevation. **F7** hides or shows the markers for this session. The launcher shows seat, name, role, movement updates per second, ping and jitter. Ping includes both games and the network. A linked player may still be loading.
@@ -35,7 +37,7 @@ Reopen the launcher on every PC before joining. **Launchers from 0.4.2 through 0
 
 ## Automatic updates
 
-**Using 0.4.1 or earlier?** Download 0.4.11 once. Keep opening that EXE or the extracted portable launcher. Both official builds check this project's GitHub releases at startup, including prereleases with a signed update manifest. No GitHub login is needed. The version shown in the launcher is the version actually running.
+**Using 0.4.1 or earlier?** Download 0.4.12 once. Keep opening that EXE or the extracted portable launcher. Both official builds check this project's GitHub releases at startup, including prereleases with a signed update manifest. No GitHub login is needed. The version shown in the launcher is the version actually running.
 
 When an update is available, the launcher downloads it, verifies its signature and SHA-256 digest, runs a local self-test and opens the new version automatically. Active games and networking workers never start the updater. If the check or download fails, the launcher uses the last verified local copy or the original installation. Try again by reopening the launcher.
 
@@ -45,7 +47,7 @@ Updates live in `%LOCALAPPDATA%\CaretakerCoop\Updates`. The original EXE or ZIP 
 
 ## Play over the internet
 
-1. With Voyage closed, each player runs the [Windows launcher](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.11/CaretakerCoop-Windows-x64.exe). Leave **Online** and **Public** checked. The launcher downloads and verifies the [Epic runtime](EPIC.md) on first use and signs in with a device identity. No Developer Portal setup, password, invite code or port forwarding is required.
+1. With Voyage closed, each player runs the [Windows launcher](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.12/CaretakerCoop-Windows-x64.exe). Leave **Online** and **Public** checked. The launcher downloads and verifies the [Epic runtime](EPIC.md) on first use and signs in with a device identity. No Developer Portal setup, password, invite code or port forwarding is required.
 2. **Host** selects a disposable world save, enters a recognizable game name and clicks **Host public game**. Avoid account files. Anyone who finds the listing can join, receive a copy of the world including its metadata and change shared state. Leave personal information out of game names.
 3. **Join** automatically searches for games. Select your host and click **Join game**. The host assigns a seat. If the game is new, give Epic a few seconds or click **Refresh**. A full or offline game can remain listed temporarily. Only load worlds from hosts you trust. Names are not unique.
 4. Review the game's mod notice and leave the launcher running. Keep **Auto migration** enabled for checkpoint recovery. A promoted guest hosts publicly under the same game name with a new owner ID. The game restarts and unsaved changes can be lost.

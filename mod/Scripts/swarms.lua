@@ -38,7 +38,7 @@ local PENDING_SECONDS = 30    -- a copy waiting for its template gives up
 -- player (the puppet has an attractor), so they mostly agree anyway.
 local DRIFT = 1500            -- cm a copy may be off before it is made again
 local REMAKE_GAP = 5          -- seconds between remakes of one copy
-local POS_BATCH = 40
+local POS_BATCH = 28
 local POS_PER_SCAN = 100
 local posTurn = 0
 local CAUSED_RADIUS = 1000    -- a guest's own new particle this near it was its doing
@@ -248,10 +248,10 @@ local function hostScan(h)
     posTurn = (posTurn + 1) % parts
     local batch = {}
     for k in pairs(near) do
-        if k % parts == posTurn then
+        if known[k] and not dying[k] and k % parts == posTurn then
             pcall(function()
                 local l = h:GetParticle(k).Location
-                batch[#batch + 1] = string.format("%d=%.0f,%.0f,%.0f", k, l.X, l.Y, l.Z)
+                batch[#batch + 1] = string.format("%d=%.0f,%.0f,%.0f,%s", k, l.X, l.Y, l.Z, known[k])
             end)
             if #batch >= POS_BATCH then net.send("swp", table.concat(batch, ";")) batch = {} end
         end
@@ -486,7 +486,27 @@ function M.init(netModule, logFn, localPCFn, nowFn, host, puppetFunction)
     net, log, localPC, now, isHost, puppetFn = netModule, logFn, localPCFn, nowFn, host, puppetFunction
 end
 
+-- Remember retired lifetimes too. A delayed catch-up spawn can arrive
+-- after death or after the host has reused the particle index.
+local lifetime = {}
+local function advance(hk, generation, keep, death)
+    local g = tonumber(generation)
+    if not hk or not g or g%1~=0 or g<1 then return false end
+    local prev=lifetime[hk] or 0
+    if g<prev or (g==prev and not death) then return false end
+    lifetime[hk]=g
+    local old=copies[hk]
+    pending[hk],meta[hk],myKills[hk],killedAt[hk],remadeAt[hk]=nil,nil,nil,nil,nil
+    if old then
+        hostOf[old],copies[hk]=nil,nil
+        local h=handler()
+        if old~=keep and h then killLocal(h,old) end
+    end
+    return true
+end
+
 function M.reset()
+    lifetime={}
     lastScan, startedAt, known, copies, hostOf, pending = -100, nil, {}, {}, {}, {}
     dying,catchup={},{}
     sentOwn, myKills, spawnersStopped, handlerPath = {}, {}, {}, nil
@@ -510,14 +530,7 @@ function M.handle(msg)
     if kind == "swn" then
         if isHost then return true end
         local hk = msg[3]
-        if copies[hk] and meta[hk] and meta[hk].serial==msg[16] then return true end
-        if copies[hk] then
-            local old=copies[hk]
-            hostOf[old],copies[hk]=nil,nil
-            local h=handler()
-            if h then killLocal(h,old) end
-        end
-        pending[hk],killedAt[hk]=nil,nil
+        if not advance(hk,msg[16]) then return true end
         local p = parseParticle(msg, 4)
         p.serial=msg[16]
         local h = handler()
@@ -528,23 +541,16 @@ function M.handle(msg)
     elseif kind == "swd" then
         if isHost then return true end
         local hk = msg[3]
-        if msg[4] and meta[hk] and meta[hk].serial~=msg[4] then return true end
-        pending[hk], meta[hk] = nil, nil
-        local k = copies[hk]
-        if k then
-            copies[hk], hostOf[k] = nil, nil
-            local h = handler()
-            if h then killLocal(h, k) end
-        end
+        advance(hk,msg[4],nil,true)
         return true
     elseif kind == "swp" then
         if isHost then return true end
         local h = handler()
         if not h then return true end
         local remade = 0
-        for hk, x, y, z in (msg[3] or ""):gmatch("(%d+)=([%-%d]+),([%-%d]+),([%-%d]+)") do
+        for hk, x, y, z, g in (msg[3] or ""):gmatch("(%d+)=([%-%d]+),([%-%d]+),([%-%d]+),(%d+)") do
             local p = meta[hk]
-            if p and not pending[hk] and not (killedAt[hk] and now() - killedAt[hk] < 3) and remade < 20 then
+            if p and p.serial==g and not pending[hk] and not (killedAt[hk] and now() - killedAt[hk] < 3) and remade < 20 then
                 local want = { X = tonumber(x), Y = tonumber(y), Z = tonumber(z) }
                 local k = copies[hk]
                 local off = math.huge
@@ -594,7 +600,7 @@ function M.handle(msg)
     elseif kind == "swa" then
         if isHost then return true end
         local k, hk = tonumber(msg[3]), msg[4]
-        if k then
+        if k and sentOwn[k] and lastAround[k] and advance(hk,msg[5],k) then
             copies[hk], hostOf[k], sentOwn[k] = k, hk, nil
             local h = handler()
             if h and lastAround[k] then pcall(function()

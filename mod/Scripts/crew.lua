@@ -128,8 +128,8 @@ function M.receive(id,m)
         local flags=m[9] or ""
         local pitch=tonumber(m[10]) or 0
         local turn=tonumber(m[11]) or 0
-        p.lookYaw=(turn==turn and math.abs(turn)<=180) and turn or 0
-        p.aim=flags:find("T",1,true) and pitch==pitch and math.abs(pitch)<=90 and pitch or nil
+        q.turn=(turn==turn and math.abs(turn)<=180) and turn or 0
+        q.aim=flags:find("T",1,true) and pitch==pitch and math.abs(pitch)<=90 and pitch or nil
         q.water=flags:find("W",1,true)~=nil
         q.ladder=flags:find("L",1,true)~=nil
         q.paused=flags:find("P",1,true)~=nil
@@ -163,7 +163,14 @@ function M.sample(h,t)
         return t>=b.t and b or a
     end
     local f=math.max(0,math.min(1,(t-a.t)/math.max(.001,b.t-a.t)))
-    return {x=a.x+(b.x-a.x)*f,y=a.y+(b.y-a.y)*f,z=a.z+(b.z-a.z)*f,
+    -- Aim and the interpolated body must come from the same clock.
+    local at=f>=1 and b or a
+    local aim,turn=at.aim,at.turn or 0
+    if a.aim and b.aim then
+        aim=a.aim+(b.aim-a.aim)*f
+        turn=(a.turn or 0)+(((b.turn or 0)-(a.turn or 0)+180)%360-180)*f
+    end
+    return {aim=aim,turn=turn,x=a.x+(b.x-a.x)*f,y=a.y+(b.y-a.y)*f,z=a.z+(b.z-a.z)*f,
         yaw=a.yaw+((b.yaw-a.yaw+180)%360-180)*f,deck=a.deck,
         water=b.water,ladder=b.ladder,paused=b.paused}
 end
@@ -211,7 +218,9 @@ function M.light(p,loc,yaw)
     local angle=math.rad(yaw)
     local origin={X=loc.X+25*math.cos(angle),Y=loc.Y+25*math.sin(angle),Z=loc.Z+65}
     c:K2_SetWorldLocationAndRotation(origin,Rot(p.aim,yaw+(p.lookYaw or 0),0),false,{},true)
-    if not p.lit then
+    if p.lit and not c:IsVisible() then
+        c:SetVisibility(true,false)
+    elseif not p.lit then
         c:SetVisibility(true,false)
         p.lit=true
         log("torch: seat %d visible=%s intensity=%.0f",p.id,tostring(c:IsVisible()),c.Intensity)
@@ -231,6 +240,7 @@ local function place(p,t)
         rot=mathlib:ComposeRotators(rot,a:K2_GetActorRotation())
     end
     boat.moveActor(p.actor,loc,rot)
+    p.aim,p.lookYaw=q.aim,q.turn
     if p.aim or p.lit then
         local ok,err=pcall(M.light,p,loc,rot.Yaw)
         if not ok and not p.beamError then log("torch error %s",tostring(err)) p.beamError=true end

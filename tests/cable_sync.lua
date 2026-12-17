@@ -15,7 +15,7 @@ function StaticFindObject() return {InverseTransformLocation=function(_,offset,p
     return {X=p.X-offset,Y=p.Y,Z=p.Z}
 end} end
 local rows={}
-local net={sender=3,send=function(kind,...) rows[#rows+1]={kind,"1",...} end}
+local net={sender=3,send=function(kind,...) rows[#rows+1]={kind,tostring(#rows+1),...} end}
 power.init(net,function() end,function() return {Pawn=pawn} end,function() return t end,{})
 local function sample(a,b,state)
     t=t+0.25
@@ -93,6 +93,18 @@ power.lineMessage({"cline","44",key,"backA","",2,3,4,0,0,0,"@jag#ElectricSocket"
 assert(row.anchor==source and row.side=="B" and row.state=="backA")
 power.lineMessage({"cline","45",key,"end"})
 assert(not power.lines["3|"..key])
+power.lineMessage({"cline","44",key,"backA","",2,3,4,0,0,0,"@jag#ElectricSocket",source})
+assert(not power.lines["3|"..key],"late packet raised the released cable")
+power.lineMessage({"cline","47",key,"handA","",2,3,4,0,0,0,"-",source})
+power.lineMessage({"cline","46",key,"end"})
+assert(power.lines["3|"..key],"old end hid the new cable")
+power.lineMessage({"cline","48",key,"end"})
+power.previewLoose(msg,source,"-",{held=true})
+assert(not power.lines["3|"..key],"deferred socket retry overrode release")
+power.depart(3)
+power.lineMessage({"cline","1",key,"handA","",2,3,4,0,0,0,"-",source})
+assert(power.lines["3|"..key],"rejoin did not reset the sender clock")
+power.lineMessage({"cline","2",key,"end"})
 
 p.aim,p.lookYaw,p.lit=-27,65,true
 crew.light(p,{X=1,Y=2,Z=3},90)
@@ -278,3 +290,16 @@ light.enabled=false
 p.aim,p.lookYaw,p.lit=12,23,true
 crew.light(p,{X=1,Y=2,Z=3},90)
 assert(light.enabled,"locally hidden beam needs repair")
+
+local helmet={bLightEnabled=true,MaxIntensity=8000}
+local bulb={Intensity=0,IsValid=valid,IsVisible=valid}
+function helmet:K2_GetComponentsByClass() return {bulb} end
+assert(not gear.lampState(helmet,"bp_equipment_headlight_c"),"unpowered helmet")
+bulb.Intensity=4500
+assert(gear.lampState(helmet,"bp_equipment_headlight_c"))
+bulb.bHiddenInGame=true
+assert(not gear.lampState(helmet,"bp_equipment_headlight_c"))
+light.bHiddenInGame=true
+function light:SetHiddenInGame(hidden) self.bHiddenInGame=hidden end
+crew.light(p,{X=1,Y=2,Z=3},90)
+assert(not light.bHiddenInGame)

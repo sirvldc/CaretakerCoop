@@ -130,6 +130,7 @@ function M.receive(id,m)
         local turn=tonumber(m[11]) or 0
         q.turn=(turn==turn and math.abs(turn)<=180) and turn or 0
         q.aim=flags:find("T",1,true) and pitch==pitch and math.abs(pitch)<=90 and pitch or nil
+        q.motion=anim.motion(m[12])
         q.water=flags:find("W",1,true)~=nil
         q.ladder=flags:find("L",1,true)~=nil
         q.paused=flags:find("P",1,true)~=nil
@@ -170,9 +171,15 @@ function M.sample(h,t)
         aim=a.aim+(b.aim-a.aim)*f
         turn=(a.turn or 0)+(((b.turn or 0)-(a.turn or 0)+180)%360-180)*f
     end
-    return {aim=aim,turn=turn,x=a.x+(b.x-a.x)*f,y=a.y+(b.y-a.y)*f,z=a.z+(b.z-a.z)*f,
+    local motion=at.motion
+    if a.motion and b.motion and not a.paused then
+        local u,v=a.motion,b.motion
+        motion={fwd=u.fwd+(v.fwd-u.fwd)*f,right=u.right+(v.right-u.right)*f,
+            up=u.up+(v.up-u.up)*f,flags=at.motion.flags,ladder=at.motion.ladder}
+    end
+    return {motion=motion,aim=aim,turn=turn,x=a.x+(b.x-a.x)*f,y=a.y+(b.y-a.y)*f,z=a.z+(b.z-a.z)*f,
         yaw=a.yaw+((b.yaw-a.yaw+180)%360-180)*f,deck=a.deck,
-        water=b.water,ladder=b.ladder,paused=b.paused}
+        water=at.water,ladder=at.ladder,paused=at.paused}
 end
 function M.smooth(p,q,t)
     local prev=p.shown
@@ -218,6 +225,7 @@ function M.light(p,loc,yaw)
     local angle=math.rad(yaw)
     local origin={X=loc.X+25*math.cos(angle),Y=loc.Y+25*math.sin(angle),Z=loc.Z+65}
     c:K2_SetWorldLocationAndRotation(origin,Rot(p.aim,yaw+(p.lookYaw or 0),0),false,{},true)
+    if c.bHiddenInGame then c:SetHiddenInGame(false,false) end
     if p.lit and not c:IsVisible() then
         c:SetVisibility(true,false)
     elseif not p.lit then
@@ -255,6 +263,13 @@ local function place(p,t)
             p.ladder=q.ladder
             p.actor.RootComponent:SetCollisionEnabled(q.ladder and 1 or 3)
         end
+    end
+    if q.motion then
+        local state=q.motion
+        if q.paused then
+            state={fwd=0,right=0,up=0,flags=state.flags:gsub("S",""),ladder=0}
+        end
+        p.anim.stamped(state)
     end
     p.anim.applyPawn(p.actor,q.paused and {fwd=0,right=0,up=0} or nil,delay,q.ladder)
 end
@@ -315,7 +330,7 @@ local function send()
     if M.paused then
         M.followPaused()
         local s=lastPoseSent
-        if s then net.send("pos",s[1],s[2],s[3],s[4],s[5],string.format("%.3f",t),s[6].."P",s[7],s[8]) end
+        if s then net.send("pos",s[1],s[2],s[3],s[4],s[5],string.format("%.3f",t),s[6].."P",s[7],s[8],s[9]) end
         return
     end
     if not valid(a) then return end
@@ -323,12 +338,13 @@ local function send()
     if not valid(body) then body=a end
     local loc,r=body:K2_GetActorLocation(),body:K2_GetActorRotation()
     local facing=r.Yaw
-    local flags=""
-    pcall(function()
-        local ai=body.Mesh:GetAnimInstance()
-        if ai.IsSwimming or ai.IsDiving then flags="W" end
-        if ai.IsClimbingLadder or ai.IsUsingLadder then flags="L" end
-    end)
+    local flags,motion="",nil
+    local read,x,y,z,gait,rate=pcall(anim.fields,body)
+    if read and gait then
+        if gait:find("[WD]") then flags="W" end
+        if gait:find("[UL]") then flags="L" end
+        motion=table.concat({x,y,z,gait,rate},",")
+    end
     local deck=""
     local ok,key,rel,rot=pcall(function()
         -- A passenger may be standing on a build attached to the deck.
@@ -362,8 +378,9 @@ local function send()
         s[7]=math.floor(math.max(-90,math.min(90,((ok and pitch or 0)+180)%360-180)))
     end
     passenger=deck~="" and a:GetAddress()==body:GetAddress() and body:GetAddress() or nil
+    s[9]=motion
     lastPoseSent=s
-    net.send("pos",s[1],s[2],s[3],s[4],s[5],string.format("%.3f",t),s[6],s[7],s[8])
+    net.send("pos",s[1],s[2],s[3],s[4],s[5],string.format("%.3f",t),s[6],s[7],s[8],s[9])
     if body:IsA(StaticFindObject("/Script/Engine.Character")) then anim.send(body,os.clock()) end
 end
 local lastStats,serial,lastPose=-100,0,-100

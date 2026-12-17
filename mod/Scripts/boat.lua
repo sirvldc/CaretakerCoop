@@ -287,11 +287,11 @@ end
 M.setHullPhysics = setHullPhysics
 function M.anchorParts(key) return anchorParts[key] or {} end
 
-local function stillBody(actor, spinOnly)
+local function stillBody(actor)
     local b = body(actor)
     if not b then return end
     pcall(function()
-        if not spinOnly then b:SetPhysicsLinearVelocity(ZERO, false, FName("None")) end
+        b:SetPhysicsLinearVelocity(ZERO, false, FName("None"))
         b:SetPhysicsAngularVelocityInDegrees(ZERO, false, FName("None"))
     end)
 end
@@ -657,7 +657,7 @@ local function sample(key, buf)
     -- snapped back, and the guest standing on it fell into the hull (bench 2026-12-12).
     local last = buf[#buf]
     local okF, x, y, yaw = pcall(fitLine, buf, last and math.min(renderT, last.st + 0.10) or renderT)
-    if okF and x and (x-p.x)^2+(y-p.y)^2<120^2 and math.abs(wrap(yaw-p.yaw))<4 then
+    if not (last and (last.held or (#buf>1 and buf[#buf-1].held))) and okF and x and (x-p.x)^2+(y-p.y)^2<120^2 and math.abs(wrap(yaw-p.yaw))<4 then
         p.x,p.y,p.yaw=x,y,yaw
     end
     return p
@@ -680,7 +680,9 @@ function M.rawSample(key, buf, renderT)
         -- Late packets: carry on along the last motion for a moment.
         local prev = buf[n - 1]
         local span=last.st-prev.st
-        if span<0.015 or span>0.25 then return last end
+        -- A mooring can pull the hull right up to the final sample.
+        -- Never project that impulse through a hold or its release.
+        if last.held or prev.held or span<0.015 or span>0.25 then return last end
         local ahead=math.min(renderT-last.st,0.10)
         local function predict(value,delta,rate)
             return value+ahead*math.max(-rate,math.min(rate,delta/span))
@@ -703,12 +705,12 @@ local movementOff = {}
 -- state, so the mod's placement is what each frame ends with.
 local orderedBoats = {}
 local function setOwnMovement(key, actor, on)
-    if orderedBoats[key] then return end
+    if orderedBoats[key]==actor:GetAddress() then return end
     local ok, found = pcall(FindObjects, 0, "BP_PersistentWorldTime_C", "", 0, 0x10, false)
     local first = ok and found and found[1]
     if not (first and first:IsValid()) then return end
-    orderedBoats[key] = true
     local okP, errP = pcall(function() first:AddTickPrerequisiteActor(actor) end)
+    if okP then orderedBoats[key]=actor:GetAddress() end
     pcall(function() actor:SetActorTickEnabled(true) end)
     log("båt %s: tickar före världstiden (%s)", key, okP and "ok" or tostring(errP))
 end
@@ -972,9 +974,9 @@ local function follow(key, actor, s)
         end
         placedCount.prev = p
     else
-        -- Pose equality does not imply zero angular velocity. A stationary
-        -- follower can still receive a local righting impulse between packets.
-        if not s.held then stillBody(actor,true) end
+        -- Translation and angular velocity use separate physics setters.
+        -- Cancel both local impulses even when no placement was needed.
+        if not s.held then stillBody(actor) end
         placedCount.skipped = placedCount.skipped + 1
     end
     -- Also when the placement is skipped: a still boat at the quay skips every
@@ -2436,7 +2438,7 @@ function M.handle(msg)
     if not clockOffset[key] or off < clockOffset[key] then clockOffset[key] = off end
     local buf = (prev and prev.buf) or {}
     if #buf > 0 and st < buf[#buf].st - 5 then buf = {} end   -- sender restarted
-    buf[#buf + 1] = { st = st, off = off, x = n[4], y = n[5], z = n[6], pitch = n[7] or 0, yaw = n[8], roll = n[9] or 0 }
+    buf[#buf + 1] = { held=msg[19]=="1", st = st, off = off, x = n[4], y = n[5], z = n[6], pitch = n[7] or 0, yaw = n[8], roll = n[9] or 0 }
     while #buf > 30 do table.remove(buf, 1) end
     remote[key] = {
         relaxedAt=prev and prev.relaxedAt,

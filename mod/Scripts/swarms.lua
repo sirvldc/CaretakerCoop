@@ -547,10 +547,13 @@ function M.handle(msg)
         if isHost then return true end
         local h = handler()
         if not h then return true end
+        local seq=tonumber(msg[2])
+        if not seq then return true end
         local remade = 0
         for hk, x, y, z, g in (msg[3] or ""):gmatch("(%d+)=([%-%d]+),([%-%d]+),([%-%d]+),(%d+)") do
             local p = meta[hk]
-            if p and p.serial==g and not pending[hk] and not (killedAt[hk] and now() - killedAt[hk] < 3) and remade < 20 then
+            if p and p.serial==g and seq>(p.lastMove or -1) and not myKills[hk] and not pending[hk] and not (killedAt[hk] and now() - killedAt[hk] < 3) and remade < 20 then
+                p.lastMove=seq
                 local want = { X = tonumber(x), Y = tonumber(y), Z = tonumber(z) }
                 local k = copies[hk]
                 local off = math.huge

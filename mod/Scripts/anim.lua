@@ -36,7 +36,10 @@ local function flagsOf(ai)
     if ai.IsFalling then f = f .. "F" end
     if ai.IsSwimming then f = f .. "W" end
     if ai.IsDiving then f = f .. "D" end
-    if ai.IsClimbingLadder or ai.IsUsingLadder then f = f .. "L" end
+    -- Separate graph inputs. A mounted character can be stationary.
+    if ai.IsUsingLadder or ai.IsClimbingLadder then f=f.."L" end
+    if ai.IsUsingLadder then f=f.."U" end
+    if ai.IsClimbingLadder then f=f.."K" end
     if not ai.IsAlive then f = f .. "X" end
     if (ai.CraftWeight or 0) > CRAFT_WEIGHT then f = f .. "B" end
     -- A weapon in the hand (gear.lua sees it at the hand bone).
@@ -71,6 +74,16 @@ function M.fields(pawn)
     if not (ai and ai:IsValid()) then return nil end
     return string.format("%.0f", ai.GroundSpeedForward or 0), string.format("%.0f", ai.GroundSpeedRight or 0),
         string.format("%.0f", ai.GroundSpeedUp or 0), flagsOf(ai), string.format("%.3f", ai.ClimbLadderSpeed or 0)
+end
+
+-- Keep the compact gait sample on the same timeline as its position.
+function M.motion(text)
+    if type(text)~="string" or #text>72 then return end
+    local x,y,z,flags,speed=text:match("^([%d%-]+),([%d%-]+),([%d%-]+),([SCFWDULKXBG%-]+),([%d%.%-]+)$")
+    x,y,z,speed=tonumber(x),tonumber(y),tonumber(z),tonumber(speed)
+    if not (x and y and z and speed) or math.max(math.abs(x),math.abs(y),math.abs(z))>10000
+        or math.abs(speed)>1000 then return end
+    return {fwd=x,right=y,up=z,flags=flags,ladder=speed}
 end
 
 function M.send(pawn, now)
@@ -131,7 +144,7 @@ end
 
 local action        -- montage path waiting to be played on the puppet
 local actionAt      -- when it arrived; played as late as the puppet is shown
-local stampedAt = -100
+local stampedAt,animSeq,actionSeq = -100,-1,-1
 
 -- The state that came with the position the puppet is placed at this frame.
 -- While these arrive, the separate anim message (sent ahead of the shown
@@ -141,7 +154,10 @@ function M.stamped(state)
 end
 
 function M.handle(msg)
+    local seq=tonumber(msg[2])
     if msg[1] == "amon" then
+        if not seq or seq<=actionSeq then return true end
+        actionSeq=seq
         if msg[3] and msg[3]:find("^/Game/") then
             action, actionAt = msg[3], os.clock()
             find(action, action)
@@ -150,6 +166,8 @@ function M.handle(msg)
         return true
     end
     if msg[1] ~= "anim" then return false end
+    if not seq or seq<=animSeq then return true end
+    animSeq=seq
     gestures,gestureAt=interact.parse(msg[8]),os.clock()
     if os.clock() - stampedAt < 1 then return true end
     want = {
@@ -178,6 +196,11 @@ local function writeOverride(ctx)
         local x = ctx:get()
         if x:GetAddress() ~= pawnAi then return end
         for k,v in pairs(override) do x[k]=v end
+        if override.IsUsingLadder and not M.ladderSeen and x.IsUsingLadder
+            and x.IsClimbingLadder==override.IsClimbingLadder then
+            M.ladderSeen=true
+            log("animation: remote ladder inputs applied")
+        end
         if gestures and puppetRef and os.clock()-gestureAt<1.6 then
             local ok,err=pcall(interact.apply,x,puppetRef,gestures)
             if ok and not M.confirmed and (gestures.hands[1] or gestures.hands[2]) then
@@ -257,10 +280,13 @@ function M.applyPawn(puppet, vel, delay, climbing)
     -- rebuilding it was seven string searches and a new table each frame.
     local key = tostring(climbing) .. want.flags .. "|" .. (want.ladder or 0) .. "|" .. (seated and "1" or "0")
     if key ~= overrideKey then
+        local using=has("U")
+        local moving=has("K")
+        local legacy=(climbing or has("L")) and not (using or moving)
         overrideKey = key
         override = {
             Sprinting = has("S"), IsCrouching = has("C"), IsFalling = has("F"), IsSwimming = has("W"),
-            IsDiving = has("D"), IsClimbingLadder = climbing or has("L"), IsUsingLadder = climbing or has("L"), ClimbLadderSpeed = want.ladder,
+            IsDiving = has("D"), IsClimbingLadder = moving or legacy or false, IsUsingLadder = using or legacy or false, ClimbLadderSpeed = want.ladder,
             IsAlive = not has("X"), CraftWeight = has("B") and 1 or 0,
         }
     end
@@ -287,6 +313,8 @@ end
 
 function M.resetPawn()
     interact.clear(fx)
+    M.ladderSeen=nil
+    stampedAt,animSeq,actionSeq=-100,-1,-1
     gestures,puppetRef,want=nil,nil,nil
     pawnAi, override, overrideKey, seatedPlaying, action = nil, nil, nil, false, nil
 end

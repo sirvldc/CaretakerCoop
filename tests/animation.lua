@@ -1,0 +1,42 @@
+local anim=require("anim")
+local crew=require("crew")
+local ai={IsAlive=true,IsUsingLadder=true,IsClimbingLadder=false,
+    GroundSpeedUp=120,GroundSpeedForward=30,ClimbLadderSpeed=.65,IsSwimming=false,
+    IsValid=function()return true end}
+local body={Mesh={GetAnimInstance=function()return ai end}}
+local _,_,_,f=anim.fields(body)
+ai.IsClimbingLadder=true
+local _,_,_,g=anim.fields(body)
+assert(f~=g,"using the ladder and climbing collapsed into one flag")
+local a=anim.motion("30,0,120,"..f..",0.650")
+local b=anim.motion("10,0,180,"..g..",0.800")
+assert(a and b and a.flags==f)
+assert(not anim.motion("nan,0,0,S,1") and not anim.motion("0,0,1e50,S,1"))
+local h={{t=1,x=0,y=0,z=10,yaw=0,deck="b",motion=a,ladder=true},
+         {t=1.1,x=0,y=0,z=25,yaw=0,deck="b",motion=b,ladder=true,paused=true}}
+local mid=crew.sample(h,1.05)
+assert(not mid.paused and mid.motion.flags==f and math.abs(mid.motion.up-150)<.001)
+assert(crew.sample(h,1.1).paused)
+local capture
+package.loaded.lifetime={hook=function(_,_,post)capture=post end}
+local copy=anim.create()
+copy.init({},function()end)
+local actor={Mesh=body.Mesh,CharacterMovement={},RootComponent={},
+    GetActorForwardVector=function()return {X=1,Y=0} end,
+    GetActorRightVector=function()return {X=0,Y=1} end}
+function ai:GetAddress()return 7 end
+local function apply(data)
+    copy.stamped(data)
+    copy.applyPawn(actor,nil,.08,true)
+    capture({get=function()return ai end})
+end
+apply(a)
+assert(ai.IsUsingLadder and not ai.IsClimbingLadder)
+apply(b)
+assert(ai.IsUsingLadder and ai.IsClimbingLadder and ai.ClimbLadderSpeed==.8)
+assert(actor.CharacterMovement.Velocity.Z==180)
+copy.resetPawn()
+copy.handle({"anim","12","77","0","0","S","0"})
+copy.handle({"anim","11","0","0","0","-","0"})
+copy.applyPawn(actor,nil,0,false)
+assert(actor.CharacterMovement.Velocity.X==77,"late animation rewound a newer sample")

@@ -269,6 +269,9 @@ class Gameplay(unittest.TestCase):
             self.assertEqual(rows[3][2], "Waiting for world")
             self.assertEqual(l.crew_rows(io, 1, "", now+6)[1][0], "Open seat")
 
+    def test_animation_timeline(self):
+        self.lua.execute((ROOT / "tests/animation.lua").read_text())
+
     def test_swarm_death_confirmation_and_reuse(self):
         self.lua.execute((ROOT / "tests/swarm_sync.lua").read_text())
 

@@ -1750,6 +1750,28 @@ function M.cableEnds(msg)
     return a and "-" or bodyEnd(msg[5]), b and "-" or bodyEnd(msg[6]), a or b
 end
 
+-- Socket topology and frequent visual samples share the bridge sequence.
+-- A preview may lag an explicit release while waiting for streamed sockets.
+M.leadClocks={}
+function M.advanceLead(sender,key,seq,mode)
+    if not sender or type(key)~="string" or #key>512 then return false end
+    local n=tonumber(seq)
+    if not n or n<0 or n%1~=0 then return false end
+    local clocks=M.leadClocks[sender] or {}
+    M.leadClocks[sender]=clocks
+    local row=clocks[key] or {}
+    clocks[key]=row
+    if mode=="topology" then
+        if n<=(row.topology or -1) then return false end
+        row.topology=n
+        if n<(row.visual or -1) then return true end
+    elseif mode=="preview" then
+        return n>=(row.visual or -1)
+    elseif n<=(row.visual or -1) then return false end
+    row.visual=n
+    return true
+end
+
 local function handleCable(msg)
     -- Deferred socket resolution must retain the sender, even when processed
     -- outside session.dispatch (after net.sender has been cleared).
@@ -1758,7 +1780,7 @@ local function handleCable(msg)
     if M.direct[key] and M.direct[key].owner~=msg.origin then return end
     limited[key],deferred[key],retries[key]=nil,nil,nil
     local sockA, sockB, body = M.cableEnds(msg)
-    if msg.origin and sockA~="-" and sockB~="-" and not body then
+    if msg.origin and sockA~="-" and sockB~="-" and not body and M.advanceLead(msg.origin,key,msg[2],"preview") then
         M.clearLine(msg.origin.."|"..key)
     end
     local direct=M.direct[key]
@@ -2695,6 +2717,7 @@ function M.retireLead(key,sender)
     end
 end
 function M.depart(slot)
+    M.leadClocks[slot]=nil
     M.joiners[slot]=nil
     if pass and pass.targets then pass.targets[slot]=nil end
     for id,row in pairs(M.lines) do if row.sender==slot then M.clearLine(id) end end
@@ -2720,6 +2743,7 @@ function M.previewLoose(msg,a,b,loose)
     local v=s:K2_GetComponentLocation()
     local tip=loose.pos or v
     local state=loose.held and ((loose.back and "back" or "hand")..(a=="-" and "A" or "B")) or "ground"
+    if not M.advanceLead(msg.origin,msg[3],msg[2],"preview") then return false end
     local id=msg.origin.."|"..msg[3]
     local row=M.lines[id]
     -- A cable event can arrive without a fresh cline (release, packet
@@ -2742,13 +2766,17 @@ function M.lineMessage(m,origin)
     local sender=origin or net.sender
     if not key or #key>512 or not sender then return end
     local id=sender.."|"..key
-    if state=="moor" then M.moorLine(sender,key,m[5],m[6]) return end
-    if state=="end" then M.clearLine(id) return end
+    if state=="moor" or state=="end" then
+        if not origin and not M.advanceLead(sender,key,m[2],"visual") then return end
+        if state=="moor" then M.moorLine(sender,key,m[5],m[6]) else M.clearLine(id) end
+        return
+    end
     if not ({backA=true,backB=true,handA=true,handB=true,ground=true})[state] then return end
     for i=6,11 do
         local v=tonumber(m[i])
         if not v or v~=v or math.abs(v)>1e8 then return end
     end
+    if not origin and not M.advanceLead(sender,key,m[2],"visual") then return end
     if state~="ground" and M.outLines[key] and M.outLines[key].state=="ground" then M.outLines[key]=nil end
     if not M.lines[id] then
         local count=0
@@ -3001,7 +3029,10 @@ function M.handle(msg)
         if not ok then log("maskinläges-fel: %s", tostring(err)) end
         return true
     end
-    if msg[1] == "cable" then handleCable(msg) return true end
+    if msg[1] == "cable" then
+        if M.advanceLead(net.sender,msg[3],msg[2],"topology") then handleCable(msg) end
+        return true
+    end
     if msg[1] == "sockact" then handleSocketAct(msg) return true end
     if msg[1] == "cdir" then handleDir(msg) return true end
     if msg[1] == "cshape" then pcall(handleShape, msg) return true end
@@ -3025,6 +3056,7 @@ end
 -- A new world in the same game run: the first cable scan must be a fresh
 -- baseline, or every cable of the new world looked changed and was sent.
 function M.reset()
+    M.leadClocks={}
     M.joiners={}
     for key in pairs(M.direct) do M.clearDirect(key,false) end
     for id in pairs(M.lines) do M.clearLine(id) end

@@ -24,6 +24,13 @@ Place the distribution's `ue.zip` next to `launcher.py` for offline loader tests
 
 The ordinary build is for developers. See [EPIC.md](EPIC.md) for the distribution build and opt-in online commands.
 
+## Movement and event ordering in 0.4.13
+
+- On Steam build 27464364 a scripted LAN host drove a real guest through idle ladder use, climbing, swimming flags, a menu interval on a moving deck, position spikes, and a 4.43 second gap. The guest sent the extra motion field and its animation hook read back the ladder inputs. The largest logged hull step along an axis was 10 cm and the largest rotation step was 0.623 degrees.
+- The guest log showed seven electrical pair confirmations with replacement spans, four visible torch activations and a shark spawn, death and retirement. A separate Steam host confirmed a guest swarm kill once despite three requests. Original save hashes matched after both isolated runs.
+- Run `python tests/test_project.py` for separate ladder inputs, velocity interpolation, stale animation and cable messages, light output, mooring boundaries and swarm drift corrections. Four local players exercised a 100 m simulated trip, a turn, inventory contention, construction, crafting, power and migration. A simulated relay transferred a 385,383-byte checkpoint with a worst measured round trip of 78 ms over 158 probes at 96 kB/s downstream.
+- The Steam tests used one game at a time with scripted peers. The harness measured component flags and state changes. It did not assess hand placement, beam appearance, exact physical cable routing or human-to-human internet latency.
+
 ## Boat handoff, mounted cables, personal lights and enemy lifetimes in 0.4.12
 
 - Ran the Steam guest on build 27464364 with an isolated checkpoint and a scripted host. The fixture added a log of the starting boat pose, then sent wave motion, a gap and position spikes. The largest logged step along a hull axis was 15 cm and the largest rotation step was 0.675 degrees. The log showed seven confirmed electrical pairs with seven replacement spans, four visible flashlight activations at intensity 6000, and a shark spawn, death and retirement. There were no mod errors. Original save hashes matched afterward.

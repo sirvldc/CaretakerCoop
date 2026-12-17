@@ -94,11 +94,29 @@ end
 -- The helmet Blueprint drives intensity. The handheld light has a
 -- separate visibility path (ToggleLightFunc bypasses bLightEnabled).
 function M.lampState(a,name)
-    if name:find("headlight",1,true) then return a.bLightEnabled==true end
+    if name:find("headlight",1,true) then
+        if not a.bLightEnabled or a.bHidden then return false end
+        -- The helmet Blueprint drives each light's intensity. A request
+        -- to turn it on can precede usable power or a visible component.
+        local seen=false
+        if a.K2_GetComponentsByClass then
+            local cls=StaticFindObject("/Script/Engine.LightComponent")
+            if cls then
+                for _,entry in ipairs(a:K2_GetComponentsByClass(cls) or {}) do
+                    local light=entry.get and entry:get() or entry
+                    if light and light:IsValid() and tonumber(light.Intensity) then
+                        seen=true
+                        if light.Intensity>0 and light:IsVisible() and not light.bHiddenInGame then return true end
+                    end
+                end
+            end
+        end
+        return not seen
+    end
     if name~="bp_equipment_flashlight_c" then return nil end
     if a.bHidden then return false end
     local spot=a.SpotLight
-    if spot and spot:IsValid() then return spot:IsVisible() and not spot.bHiddenInGame end
+    if spot and spot:IsValid() then return spot:IsVisible() and not spot.bHiddenInGame and (tonumber(spot.Intensity) or 1)>0 end
     return a.bLightEnabled==true
 end
 local function weaponEntries(pawn, out)

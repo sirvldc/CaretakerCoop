@@ -124,3 +124,14 @@ assert(math.abs(late.roll+177)<.01 and math.abs(late.pitch-3)<.01)
 assert(boat.rawSample("k",waves,.50).pitch<=4.51)
 assert(boat.passengerImpulse(3500,420,.15)==420)
 assert(not boat.passengerImpulse(520,420,.02) and not boat.passengerImpulse(4000,420,1.5))
+
+-- A mooring or a severed line ends prediction. A release must have
+-- two free samples before inheriting the moving boat's wave slope.
+local endPull={pose(100,0),pose(120,.05)}
+endPull[1].x,endPull[2].x=0,30
+endPull[2].held=true
+assert(boat.rawSample("k",endPull,.12).x==30)
+endPull[1].held,endPull[2].held=true,false
+assert(boat.rawSample("k",endPull,.12).z==120)
+endPull[1].held=false
+assert(boat.rawSample("k",endPull,.12).x>30)

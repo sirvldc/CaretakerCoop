@@ -23,6 +23,18 @@ Place the distribution's `ue.zip` next to `launcher.py` for offline loader tests
 
 The ordinary build is for developers. See [EPIC.md](EPIC.md) for the distribution build and opt-in online commands.
 
+## Desktop and quest verification on 2026-12-17
+
+With the 0.4.0 launcher running from source, a test fixture restricted the discovery bucket and accepted identities to two test peers. The Windows Join screen found the Ubuntu host, reserved a seat and started the Steam guest with the same world hash. A second ordinary Voyage launch with a separate user directory exited with code 53. Only one rendered world started. The Ubuntu endpoint then provided scripted traffic.
+
+The host transport stopped without a handoff. The guest closed automatically about 47 seconds later and the launcher restarted Steam as seat 1. The mod notice required acknowledgement on both launches. The old host rediscovered the game, reconnected with the rotated session details and received a matching 263,692-byte checkpoint. Game logs reported a visible remote actor with a valid animation instance. The peer received boat, NPC, charge, cable, position, animation, swarm and weather messages. Delivery alone cannot confirm the resulting gameplay on another screen.
+
+The guest and promoted host each showed level 2 with 328 XP and an empty backpack. The quest journal showed Vessel of Tomorrow and Rags to Riches open. From Darkness, Light, Where Waters Wait and Light the Way Home were completed. The vessel had four optional tasks checked and its departure task open. The recycler showed iron 15/10, plastic 0/10 and rubber 0/10. Both runs loaded the same quest flags.
+
+**Reproduced and fixed for 0.4.1** A scripted Epic peer sent an iron task that was already complete and a plastic task completion. CompleteTask reported success but the 0.4.0 journal stayed at 0/10 plastic. The new Lua code reads active recycling Blueprint instances scoped to that quest. A new Steam run with two loopback bridges received plastic 4 followed by 2, showed 4/10, then reached 10/10 on a remote completion. Rubber remained at zero. The host checkpoint, the peer copy and the world reloaded from that copy matched byte for byte (263,213 bytes). The reloaded HUD still showed 10/10. Six single-player files and Steam Cloud metadata matched their pre-test hashes. A temporary install also verified the 0.4.0 script backup and upgrade.
+
+To reproduce with Voyage closed, use the development prerequisites in [EPIC.md](EPIC.md), a preinstalled mod and a disposable test1 checkpoint. Run `python tests/steam_room.py --desktop`, join the printed QA room and acknowledge the game notice. Create empty files named `loss` and later `finish` in the printed test directory to stop the host and then end peer traffic. Close the game and launcher. For the recycling check, run `python tests/quest_world.py --steam` using a copy with plastic and rubber at zero. Create `partial` then `complete` in the printed directory while observing the HUD. Request a checkpoint, wait for the transfer, then close Voyage. Run the same command with the previous quest directory name as an additional argument to load the guest checkpoint. These are opt-in real-game tests. Use only disposable profiles.
+
 ## Public games in 0.4.0 on 2026-12-17
 
 The Windows EXE used a temporary launcher profile without client.dat. It downloaded and verified the runtime, signed in, found the Ubuntu listing and reserved seat 2. Two real bridges exchanged a generated 262,148-byte world and sent messages both ways over Epic. The listing disappeared after shutdown. The Windows worker also published a game. The desktop Join view showed the Ubuntu test listing on automatic refresh.

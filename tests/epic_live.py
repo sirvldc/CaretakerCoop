@@ -22,8 +22,15 @@ def ubuntu():
 
     r = sdk.Radio(root / ".local/eos-interface/runtime")
     try:
-        config, key, host, title, world, discover = json.loads(input())
+        config, key, host, title, world, discover, isolation = json.loads(input())
         uid = r.start(key, host, client=sdk.validate(config))
+        if isolation:
+            import epic_rooms
+
+            bucket, allowed = isolation
+            assert epic_rooms.USER.fullmatch(allowed)
+            epic_rooms.BUCKET = bucket.encode("ascii")
+            r.allowed = allowed
         if title:
             r.publish(title, world, key, root / ".local")
         if discover:
@@ -60,6 +67,8 @@ def ubuntu():
 
 
 class LinuxRadio:
+    isolation = None
+
     def __init__(self, client=None, title="", world=None, discover=""):
         self.discover = discover
         self.client, self.title, self.world = client, title, world
@@ -115,6 +124,7 @@ class LinuxRadio:
                 self.title,
                 self.world,
                 self.discover,
+                self.isolation,
             ],
             155,
         )

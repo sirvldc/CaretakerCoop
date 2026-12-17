@@ -126,6 +126,23 @@ class Installation(unittest.TestCase):
             l.install(self.bin)
         self.assertEqual((self.bin / "dwmapi.dll").read_bytes(), b"other")
 
+    def test_upgrade_verifies_all_scripts_before_replacing_any(self):
+        l.install(self.bin)
+        scripts = self.bin / "ue4ss/Mods/CaretakerCoop/Scripts"
+        previous = scripts / "quests.lua"
+        previous.write_bytes(b"known old version")
+        other = scripts / "session.lua"
+        original = other.read_bytes()
+        other.write_bytes(b"local edit")
+        with patch.dict(l.UPGRADES, {"quests.lua":l.digest(previous)}):
+            with self.assertRaisesRegex(RuntimeError, "Different scripts"):
+                l.install(self.bin)
+            self.assertEqual(previous.read_bytes(), b"known old version")
+            other.write_bytes(original)
+            l.install(self.bin)
+        self.assertEqual(previous.read_bytes(), (ROOT/"mod/Scripts/quests.lua").read_bytes())
+        self.assertEqual(next(l.PROFILES.glob("Backups/upgrade-*/quests.lua")).read_bytes(), b"known old version")
+
     def test_install_backup_remove(self):
         exe = self.bin / "test.exe"
         exe.write_bytes(b"game")
@@ -211,6 +228,9 @@ class Gameplay(unittest.TestCase):
 
     def test_world_handlers(self):
         self.lua.execute((ROOT / "tests/gameplay.lua").read_text())
+
+    def test_recycling_progress(self):
+        self.lua.execute((ROOT / "tests/recycle.lua").read_text())
 
     def test_crew(self):
         self.lua.execute("""

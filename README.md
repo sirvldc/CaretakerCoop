@@ -1,14 +1,18 @@
-# CaretakerCoop 0.4.0
+# CaretakerCoop 0.4.1
 
-[**Download the Windows launcher**](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.0/CaretakerCoop-Windows-x64.exe) · [Release files and checksums](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.0) · [Report a bug](https://github.com/sirvldc/CaretakerCoop/issues)
+[**Download the Windows launcher**](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.1/CaretakerCoop-Windows-x64.exe) · [Release files and checksums](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.1) · [Report a bug](https://github.com/sirvldc/CaretakerCoop/issues)
 
 Play with up to three friends online or on a trusted LAN. The launcher includes the Rust networking bridge, Lua mod and UE4SS. No Python, Rust or separate mod loader installation is required. This is an unsigned experimental build. Keep your security protections enabled and use a disposable world.
 
 **Experimental four-seat build for The Last Caretaker on Windows x64.** This unofficial mod targets Steam app 1783560, build 27024100, game 0.11.0.655540, Unreal Engine 5.8.2. The launcher checks the Steam build before installation. Read [the test record](TESTING.md) before trusting a world to this build. A full multi-PC playthrough is still outstanding.
 
+**Updating from 0.4.0** Close Voyage and run the new launcher on every PC. On the next host or join, it backs up and replaces the recognized older quest script. Public games have a separate list for 0.4.1. Modified scripts require manual review.
+
+**Quest progress** The Rags to Riches recycling objectives now share the highest observed count for each material up to the target of 10. Simultaneous contributions may be undercounted. Individual task counters in other quests can still differ between players. Checkpoint recovery returns to the last received world state.
+
 ## Play over the internet
 
-1. With Voyage closed, each player runs the [Windows launcher](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.0/CaretakerCoop-Windows-x64.exe). Leave **Online** and **Public** checked. The launcher downloads and verifies the [Epic runtime](EPIC.md) on first use and signs in with a device identity. No Developer Portal setup, password, invite code or port forwarding is required.
+1. With Voyage closed, each player runs the [Windows launcher](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.1/CaretakerCoop-Windows-x64.exe). Leave **Online** and **Public** checked. The launcher downloads and verifies the [Epic runtime](EPIC.md) on first use and signs in with a device identity. No Developer Portal setup, password, invite code or port forwarding is required.
 2. **Host** selects a disposable world save, enters a recognizable game name and clicks **Host public game**. Avoid account files. Anyone who finds the listing can join, receive a copy of the world including its metadata and change shared state. Leave personal information out of game names.
 3. **Join** automatically searches for games. Select your host and click **Join game**. The host assigns a seat. If the game is new, give Epic a few seconds or click **Refresh**. A full or offline game can remain listed temporarily. Only load worlds from hosts you trust. Names are not unique.
 4. Review the game's mod notice and leave the launcher running. Keep **Auto migration** enabled for checkpoint recovery. A promoted guest hosts publicly under the same game name with a new owner ID. The game restarts and unsaved changes can be lost.

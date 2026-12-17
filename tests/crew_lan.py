@@ -30,6 +30,15 @@ def stop():
     players.clear()
 
 
+def checkpoint_matches(path, expected):
+    # A Windows reader can briefly lose access during an atomic replacement.
+    # Keep polling within wait's existing timeout, then require an exact match.
+    try:
+        return path.read_bytes() == expected
+    except (PermissionError, FileNotFoundError):
+        return False
+
+
 def wait(check):
     end = time.monotonic() + 12
     while time.monotonic() < end:
@@ -104,7 +113,7 @@ def run():
     check.write_bytes(data)
     wait(
         lambda: all(
-            (processes[i][1] / "migration.sav").read_bytes() == data
+            checkpoint_matches(processes[i][1] / "migration.sav", data)
             for i in range(2, 5)
         )
     )

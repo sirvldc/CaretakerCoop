@@ -177,6 +177,12 @@ def move_loader(src, dst):
             time.sleep(delay)
 
 
+UPGRADES = {
+    "session.lua": "772bfe4da3bffe94425a268530e12b67d87254891051639261c7e44be764a535",
+    "quests.lua": "1a8987567f272d4d4171ffcc01bd3bd9b7681ece225ed2fbb5b7fa4c6af7e109",
+}
+
+
 def install(binary):
     if not (ROOT / "mod/Scripts/main.lua").is_file():
         raise RuntimeError(
@@ -191,23 +197,22 @@ def install(binary):
         ]
         if not changed:
             return
-        old = scripts / "session.lua"
-        if (
-            len(changed) == 1
-            and changed[0].name == "session.lua"
-            and old.is_file()
-            and digest(old)
-            == "772bfe4da3bffe94425a268530e12b67d87254891051639261c7e44be764a535"
-        ):
-            copy_verified(
-                old,
-                PROFILES / "Backups" / ("upgrade-" + secrets.token_hex(6)) / old.name,
-            )
-            safe_copy(changed[0], old)
-            return
-        raise RuntimeError(
-            "Different scripts detected. Use Remove loader first. Existing files are archived."
-        )
+        for src in changed:
+            old = scripts / src.name
+            if (
+                not old.is_file()
+                or old.resolve() != old.absolute()
+                or digest(old) != UPGRADES.get(src.name)
+            ):
+                raise RuntimeError(
+                    "Different scripts detected. Use Remove loader first. Existing files are archived."
+                )
+        vault = PROFILES / "Backups" / ("upgrade-" + secrets.token_hex(6))
+        for src in changed:
+            copy_verified(scripts / src.name, vault / src.name)
+        for src in changed:
+            safe_copy(src, scripts / src.name)
+        return
     archive = package()
     backup(binary)
     with tempfile.TemporaryDirectory(dir=binary) as tmp:
@@ -515,7 +520,7 @@ class Launcher:
             ).grid(row=row, column=0, columnspan=3, sticky="ew", pady=4)
 
         label("CARETAKER  /  CO-OP", 0, font=("Segoe UI", 21, "bold"), fg="#ffca78")
-        label("v0.4.0    •    Online and LAN    •    Steam build " + VERSION, 1)
+        label("v0.4.1    •    Online and LAN    •    Steam build " + VERSION, 1)
         tabs = tk.Frame(root, bg=bg)
         tabs.grid(row=2, column=0, columnspan=3, sticky="ew", pady=14)
         for option in ("Host", "Join", "Take over"):

@@ -154,6 +154,72 @@ b.GetConnectedSocket=function() return b end
 power.clearDirect("link",true)
 assert(unplugged==1,"stale unlink removed newer pair")
 
+-- The guest crashed reconnecting a 102-point extender lead. Never
+-- invoke the native cable builder, including when a peer unplugs it.
+local links,breaks=0,0
+local function portAt(x)
+    return {
+        addr=x,IsValid=valid,GetAddress=function(self)return self.addr end,
+        GetConnectedSocket=function(self)return self.peer end,
+        IsSocketConnectedOrHasCable=function(self)return self.peer~=nil end,
+        IsValidConnection=function(self,other)return self~=other end,
+        K2_GetComponentLocation=function()return {X=x,Y=0,Z=0} end,
+        EstablishConnection=function(self,other,side)
+            assert(side==1)
+            links=links+1
+            self.peer,other.peer=other,self
+        end,
+        BreakConnection=function(self)
+            breaks=breaks+1
+            self.peer.peer=nil
+            self.peer=nil
+        end,
+    }
+end
+local left,right=portAt(1),portAt(2246)
+power.findSocket=function(k) if k=="A" then return left elseif k=="B" then return right end end
+function StaticFindObject() return {GetCableFromSocket=function()return realCable end,
+    ConnectCable=function()error("unsafe native replug") end} end
+for i=1,25 do
+    assert(power.linkSockets("ext","A","B",3))
+    assert(not power.linkSockets("other","A","B",2))
+    power.retireLead("ext",2)
+    assert(power.direct.ext and power.directPair(left,right))
+    power.retireLead("ext",3)
+    assert(not left.peer and not right.peer and not power.direct.ext)
+end
+assert(links==25 and breaks==25)
+assert(not power.linkSockets("ext","A","A",3))
+assert(not power.linkSockets("ext","A","missing",3))
+assert(power.linkSockets("ext","A","B",3))
+right.addr=899
+power.retireLead("ext",3)
+assert(breaks==25,"a streamed-in replacement was disconnected")
+power.lineMessage({"cline","77","pending","handA","",1,2,3,4,5,6})
+power.retireLead("pending",3)
+assert(not power.lines["3|pending"])
+
+-- A guest-built lead has no physics copy on the host. Catch up only
+-- its author's links and direction, targeted at the arriving player.
+local sent={}
+net.to=function(...) sent[#sent+1]={...} end
+local registry={slotTag="g"}
+power.init(net,function()end,function()return {Pawn=pawn}end,function()return t end,registry,nil,false)
+local physical={DirectionA=2,DirectionB=1,GetClass=function()
+    local cls=electric()
+    cls.GetFullName=function()return "Class /Game/Blueprints/Cables/BP_ModuleCable_Electric.BP_ModuleCable_Electric_C" end
+    return cls
+end}
+power.offerLead({[4]=true},"ih-4",physical,"A","B")
+power.offerLead({[4]=true},"ig-4",physical,"A","-")
+power.offerLead({[4]=true},"ig-4",physical,"A","B")
+assert(#sent==2 and sent[1][1]==4 and sent[1][2]=="cable" and sent[2][2]=="cdir")
+assert(sent[2][5]=="2" and sent[2][6]=="1")
+power.handle({"ready","1"})
+assert(power.joiners[3])
+power.depart(3)
+assert(not power.joiners[3])
+
 -- Changing only a tool pose must preserve the attached component and
 -- its animation. Socket changes and unequips must still retire it.
 local model=gear.create()

@@ -24,6 +24,13 @@ Place the distribution's `ue.zip` next to `launcher.py` for offline loader tests
 
 The ordinary build is for developers. See [EPIC.md](EPIC.md) for the distribution build and opt-in online commands.
 
+## Electrical cable hotfix in 0.4.10
+
+The Steam build 27464364 crash in a 0.4.9 guest occurred after an electrical extender changed from connected to held. Matching the UE4SS symbols and same-build object dump located the native call in VoyageMiscBlueprintFunctionLibrary.ConnectCable. Lua could not catch the invalid memory write. The mod no longer calls that function. New remote leads use socket connections and a separate collision-free span. A later guest can request the original player's connections during the sliced scan.
+
+- A guest on the real Steam build loaded a copy of the pre-crash checkpoint. A scripted host alternated a 22.45 m extender pair between connected and held, with a 4.43 second interruption. Seven reciprocal socket connections and seven spans were logged, four remote beam activations, no mod errors and no crash. The peak reported hull step was 11.88 cm. This does not verify how every beam or route appears to a second human.
+- The Lua cable test cycles 25 connections and removals, checks ownership and replacement sockets, and checks targeted late join delivery. A second crash signature from the earlier 0.4.8 session was a D3D12 device hang. Its cause is still undetermined.
+
 ## Checkpoint stalls and electrical links in 0.4.9
 
 The 0.4.8 session showed repeated motion gaps during autosaves. A guest released its hull after one second and a later frame moved the boat 5.85 metres. The new sender schedules background checkpoint chunks separately from the initial world transfer. The receiver waits for a verified complete save. The boat keeps a limited pose during short gaps. Explicit departures still release the seat.

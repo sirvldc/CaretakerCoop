@@ -1,6 +1,6 @@
 # Credits and licenses
 
-CaretakerCoop 0.4.9 is a modified GPL-3.0-only project. The distribution includes the [GNU GPL version 3](LICENSE) and `source.zip` with the Rust, Python and Lua source, build scripts, dependency lockfile and tests. Retain the license, credits and corresponding source when redistributing this build. No warranty is provided.
+CaretakerCoop 0.4.10 is a modified GPL-3.0-only project. The distribution includes the [GNU GPL version 3](LICENSE) and `source.zip` with the Rust, Python and Lua source, build scripts, dependency lockfile and tests. Retain the license, credits and corresponding source when redistributing this build. No warranty is provided.
 
 ## Gameplay integration
 

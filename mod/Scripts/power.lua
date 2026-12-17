@@ -659,12 +659,28 @@ local function sliceCables(slice)
     return list
 end
 
+-- Only the player who laid an electrical lead has its physical actor.
+-- Send an arriving guest those leads during the next sliced scan. The
+-- host already sends its own physical cables in the world snapshot.
+M.joiners={}
+function M.offerLead(targets,key,c,a,b)
+    if not props.slotTag or key:sub(1,2)~="i"..props.slotTag or a=="-" or b=="-"
+        or onBody(a,b) or weaponSocket(a) or weaponSocket(b)
+        or className(c)~="BP_ModuleCable_Electric_C" then return end
+    local da,db=readDir(c):match("^(%d+),(%d+)$")
+    for slot in pairs(targets) do
+        net.to(slot,"cable",key,pathOf(c:GetClass()),a,b,0,0,"0","","","","")
+        if da then net.to(slot,"cdir",key,a,da,db) end
+    end
+end
+
 local function pollCables()
     if #pendingCables > 0 then return end
     if not pass then
         if now() - lastPoll < CABLE_POLL_SECONDS then return end
         lastPoll = now()
         pass = { slice = 0, first = cableStates == nil, states = {}, moored = false, moorLines = {}, moorPaths = {} }
+        pass.targets,M.joiners=M.joiners,{}
         if pass.first then baselineAt = now() end
     end
     local first, states, slice = pass.first, pass.states, pass.slice
@@ -677,6 +693,7 @@ local function pollCables()
             local okK, key = pcall(keyOf, c)
             local okA, a, b = pcall(plugsOf, c)
             local changed=false
+            if okK and okA and next(pass.targets) then M.offerLead(pass.targets,key,c,a,b) end
             if okK and okA and key:sub(1,1)=="p" and not c.bMooringCable then
                 -- Level-mounted leads may have only a stable level path.
                 local okV,update=pcall(M.trackLine,c,key,a,b)
@@ -850,27 +867,27 @@ local function findSocket(sockKey)
     end
 end
 
--- 27464364 removed ModulesConnectCable:TryEstablishConnection. Use the
--- game's two-socket operation on established electrical leads. A newly
--- summoned host copy or mooring line is unsafe for this API.
-function M.plugBoth(cable, sockA, sockB, original)
-    if sockA=="-" or sockB=="-" or sockA==sockB or cable.bMooringCable then return false end
-    if isHost and not original then return false end
-    local a0, b0 = plugsOf(cable)
-    if a0 == sockA and b0 == sockB then return true end
-    local sa, sb = findSocket(sockA), findSocket(sockB)
-    if not (sa and sb) then return false end
-    local lib = StaticFindObject("/Script/Voyage.Default__VoyageMiscBlueprintFunctionLibrary")
-    if not (lib and lib:IsValid()) then return false end
-    if sa:GetAddress()==sb:GetAddress() then return false end
-    for _,socket in ipairs({sa,sb}) do
-        local used=lib:GetCableFromSocket(socket)
-        if used and used:IsValid() and used:GetAddress()~=cable:GetAddress() then return false end
+-- Do not invoke VoyageMiscBlueprintFunctionLibrary.ConnectCable from
+-- Lua. The native call crashed on a remote extender replug in 27464364.
+-- A protected Lua call cannot catch a native access violation.
+function M.linkSockets(key,a,b,sender)
+    if not sender or type(key)~="string" or #key>512 or #a>512 or #b>512
+        or a=="-" or b=="-" or a==b or onBody(a,b) or weaponSocket(a) or weaponSocket(b) then return false end
+    local x,y=M.findSocket(a),M.findSocket(b)
+    if not (x and x:IsValid() and y and y:IsValid()) or x:GetAddress()==y:GetAddress() then return false end
+    if x:IsSocketConnectedOrHasCable() or y:IsSocketConnectedOrHasCable() then return false end
+    for _,sock in ipairs({x,y}) do
+        local mount=sock.MountedCable and sock.MountedCable:Get()
+        if mount and mount:IsValid() then return false end
     end
-    lib:ConnectCable(cable,sa,sb)
-    if not cable:IsValid() then return false end
-    local a, b = plugsOf(cable)
-    return a == sockA and b == sockB
+    local p,q=x:K2_GetComponentLocation(),y:K2_GetComponentLocation()
+    local d=(p.X-q.X)^2+(p.Y-q.Y)^2+(p.Z-q.Z)^2
+    if not (d>=1 and d<=5000^2) or not x:IsValidConnection(y) then return false end
+    x:EstablishConnection(y,1)
+    if not M.directPair(x,y) then return false end
+    M.direct[key]={a=a,b=b,owner=sender,first=x:GetAddress(),second=y:GetAddress()}
+    log("cable: confirmed direct electrical pair %s",key)
+    return true
 end
 
 -- A summoned cable has no CableItem, and TryEstablishConnection then drops
@@ -1284,6 +1301,7 @@ end
 props_goneHook = function(owner, id)
     local cableClass = StaticFindObject("/Script/Voyage.ModulesConnectCable")
     if not (cableClass and cableClass:IsValid() and owner:IsA(cableClass)) then return false end
+    M.retireLead("i"..id,net.sender)
     local pc = owner:GetComponentByClass(StaticFindObject(PERSIST_CLASS))
     local localId = pc and pc:IsValid() and tostring(pc.PersistentUniqueId)
     if localId and copies[localId] then return false end
@@ -1449,57 +1467,21 @@ local function applyCable(cable, key, sockA, sockB, class, maxLen, len)
         return
     end
     pcall(giveCableItem, cable)
-    local okT, res
-    local original=mounted and not copies[tostring(localId)] and localId and localId~=0
-        and className(cable)=="BP_ModuleCable_Electric_C"
-    local okP, plugged = pcall(M.plugBoth, cable, sockA, sockB, original)
-    if okP and plugged then
-        okT, res = true, "ConnectCable"
-    else
-        okT,res=false,okP and "pending sockets" or tostring(plugged)
-    end
     if not cable:IsValid() then
-        retries[key], follow[key] = nil, nil
-        log("kabel %s: borta under inkopplingen", key)
+        retries[key],follow[key]=nil,nil
         return
     end
-    if hand then
-        for _, side in ipairs({ { sockA, cable.SphereA }, { sockB, cable.SphereB } }) do
-            if side[1] == "-" then side[2]:K2_SetWorldLocation(hand, false, {}, true) end
-        end
-    end
-    -- Modules built from the other game's blueprint stand a little off, and
-    -- the copy then would not plug in at one end (2026-11-15). Joining the two
-    -- sockets directly gives the same power link, with the cable only drawn.
-    local linked = ""
     local actualA,actualB=plugsOf(cable)
-    if (actualA~=sockA or actualB~=sockB) and sockA ~= "-" and sockB ~= "-" and not mounted and not cable.bMooringCable then
-        local sa, sb = findSocket(sockA), findSocket(sockB)
-        if sa and sb and sa:GetAddress()~=sb:GetAddress() then
-            local okE = pcall(function()
-                if not sa:IsSocketConnectedOrHasCable() and not sb:IsSocketConnectedOrHasCable()
-                    and sa:IsValidConnection(sb) then
-                    sa:EstablishConnection(sb, 1)
-                    if copies[tostring(localId)] and className(cable)=="BP_ModuleCable_Electric_C"
-                        and actualA=="-" and actualB=="-" and M.directPair(sa,sb) then
-                        M.direct[key]={a=sockA,b=sockB,owner=net.sender or (loose and loose.sender)}
-                    end
-                end
-            end)
-            if M.direct[key] then
-                -- A real socket link with no attached cable. Retire only
-                -- the loose, local duplicate and keep a non-physical span.
-                retries[key],follow[key]=nil,nil
-                if localId and localId~=0 then props.suppressGone(tostring(localId)) end
-                pcall(function() cable:K2_DestroyActor() end)
-                log("cable: confirmed direct electrical pair %s",key)
-                return
-            end
-            linked = okE and string.format(", uttagen ihopkopplade direkt: %s", tostring(sa:IsSocketConnected())) or ", direktkoppling misslyckades"
+    if actualA=="-" and actualB=="-" and className(cable)=="BP_ModuleCable_Electric_C"
+        and M.linkSockets(key,sockA,sockB,(loose and loose.sender) or net.sender) then
+        retries[key],follow[key]=nil,nil
+        if not mounted and copies[tostring(localId)] then
+            if localId and localId~=0 then props.suppressGone(tostring(localId)) end
+            pcall(function() cable:K2_DestroyActor() end)
         end
+        return
     end
-    log("kabel %s: ska vara %s|%s, connection %s, nu %s%s", key, sockA, sockB,
-        tostring(res), stateOf(cable), linked)
+    log("cable %s: requested %s|%s, actual %s",key,sockA,sockB,stateOf(cable))
     -- A streamed-in socket may become available on a later pass.
     local nowA, nowB = plugsOf(cable)
     local r = retries[key]
@@ -1723,7 +1705,7 @@ local function handleDir(msg)
         dirWaiting[key]=nil
         if r.owner and r.owner~=(msg.origin or net.sender) then return end
         local a,b=findSocket(r.a),findSocket(r.b)
-        if M.directPair(a,b) then
+        if M.samePair(r,a,b) then
             if theirA==r.b then da,db=db,da end
             if da==1 or da==2 then a:SetSocketDirectionType(da)
             elseif db==1 or db==2 then b:SetSocketDirectionType(db) end
@@ -1766,16 +1748,17 @@ local function handleCable(msg)
     -- outside session.dispatch (after net.sender has been cleared).
     msg.origin=msg.origin or net.sender
     local key, class = msg[3], msg[4]
-    limited[key] = nil
+    if M.direct[key] and M.direct[key].owner~=msg.origin then return end
+    limited[key],deferred[key],retries[key]=nil,nil,nil
     local sockA, sockB, body = M.cableEnds(msg)
     if msg.origin and sockA~="-" and sockB~="-" and not body then
         M.clearLine(msg.origin.."|"..key)
     end
     local direct=M.direct[key]
     if direct then
-        if direct.owner and direct.owner~=msg.origin then return end
         local sa,sb=findSocket(direct.a),findSocket(direct.b)
-        if M.directPair(sa,sb) and sockA==direct.a and sockB==direct.b then return end
+        if M.samePair(direct,sa,sb) and ((sockA==direct.a and sockB==direct.b)
+            or (sockA==direct.b and sockB==direct.a)) then return end
         M.clearDirect(key,true)
     end
     if class and class:match("%.BP_ModuleCable_Mooring_C$") then
@@ -1814,6 +1797,24 @@ local function handleCable(msg)
     end
     missingSince[key] = nil
     local cable = resolve(key)
+    -- New remote electrical leads have no native cable in this world.
+    -- Bind the real sockets directly and draw a non-colliding span. Never
+    -- summon a second physics cable, even if an endpoint is streaming in.
+    if not cable and class and class:match("%.BP_ModuleCable_Electric_C$") then
+        if sockA=="-" or sockB=="-" then
+            M.previewLoose(msg,sockA,sockB,looseInfo[key])
+            return
+        end
+        if M.linkSockets(key,sockA,sockB,msg.origin) then
+            looseInfo[key],consumedOf[key]=nil,nil
+            return
+        end
+        msg.tries=(msg.tries or 0)+1
+        if msg.tries<=6 then
+            limited[key]={msg=msg,at=now()+.5,quiet=true}
+        else log("cable: skipped unavailable or occupied sockets %s",key) end
+        return
+    end
     if cable then
         if not cable:IsA(StaticFindObject("/Script/Voyage.ModulesConnectCable")) then
             log("cable: rejected unrelated actor for %s",key)
@@ -1825,13 +1826,6 @@ local function handleCable(msg)
     end
     if key:sub(1, 1) ~= "i" then log("kabel %s finns inte här", key) return end
     if sockA == "-" and sockB == "-" then return end
-    -- ConnectCable needs two sockets. A newly unreeled battery lead has
-    -- just one. Summoning a loose physics copy here used to retry four
-    -- times, then delete it while the remote player still held the end.
-    if M.previewLoose(msg,sockA,sockB,looseInfo[key]) then
-        deferred[key],retries[key]=nil,nil
-        return
-    end
     -- Right after loading, the cable may be in a part of the world that has not
     -- streamed in yet; a copy now would sit next to the real one. When every
     -- socket it wants is here and free, it is not waiting to load: a mooring
@@ -1981,8 +1975,7 @@ function M.init(netModule, logFn, localPCFn, nowFn, propsModule, consoleFn, host
     -- charging cable, the game reeled it in at once): the copy then hung at
     -- the puppet in the host's game (2026-11-16).
     props.missingGoneHook = function(id)
-        local d=M.direct["i"..id]
-        if d and d.owner==net.sender then M.clearDirect("i"..id,true) end
+        M.retireLead("i"..id,net.sender)
         local path = M.unsaved["i" .. id]
         local c = path and StaticFindObject(path)
         M.unsaved["i" .. id] = nil
@@ -2416,6 +2409,7 @@ function M.wantShape(key, pts)
 end
 
 local function handleShape(msg)
+    if M.direct[msg[3]] then return end
     local key = msg[3]
     local pts = {}
     for x, y, z in (msg[4] or ""):gmatch("(%-?[%d%.]+),(%-?[%d%.]+),(%-?[%d%.]+)") do
@@ -2587,6 +2581,9 @@ function M.directPair(a,b)
     end
     return true
 end
+function M.samePair(r,a,b)
+    return M.directPair(a,b) and (not r.first or (a:GetAddress()==r.first and b:GetAddress()==r.second))
+end
 function M.clearDirect(key,unlink)
     local r=M.direct[key]
     if not r then return end
@@ -2594,7 +2591,7 @@ function M.clearDirect(key,unlink)
     require("generator").clear(r)
     if unlink then
         local a,b=M.findSocket(r.a),M.findSocket(r.b)
-        if M.directPair(a,b) then a:BreakConnection(nil) end
+        if M.samePair(r,a,b) then a:BreakConnection(nil) end
     end
 end
 function M.refreshMoor()
@@ -2602,7 +2599,7 @@ function M.refreshMoor()
         if now()>=(r.due or 0) then
             r.due=now()+.5
             local a,b=M.findSocket(r.a),M.findSocket(r.b)
-            if M.directPair(a,b) then
+            if M.samePair(r,a,b) then
                 require("generator").span(r,a,b,key)
             else M.clearDirect(key,false) end
         end
@@ -2674,7 +2671,25 @@ function M.trackLine(c,key,a,b)
     end
     return changed
 end
+function M.retireLead(key,sender)
+    if not sender then return end
+    local id=sender.."|"..key
+    M.clearLine(id)
+    if M.moorViews[id] then
+        require("generator").clear(M.moorViews[id])
+        M.moorViews[id]=nil
+    end
+    if M.direct[key] and M.direct[key].owner==sender then M.clearDirect(key,true) end
+    if limited[key] and limited[key].msg.origin==sender then limited[key]=nil end
+    if deferred[key] and deferred[key].origin==sender then deferred[key]=nil end
+    if dirWaiting[key] and dirWaiting[key].msg.origin==sender then dirWaiting[key]=nil end
+    if looseInfo[key] and looseInfo[key].sender==sender then
+        retries[key],follow[key],looseInfo[key]=nil,nil,nil
+    end
+end
 function M.depart(slot)
+    M.joiners[slot]=nil
+    if pass and pass.targets then pass.targets[slot]=nil end
     for id,row in pairs(M.lines) do if row.sender==slot then M.clearLine(id) end end
     for id,row in pairs(M.moorViews) do
         if row.sender==slot then
@@ -2989,6 +3004,7 @@ function M.handle(msg)
         return true
     end
     if msg[1] == "ready" then
+        if not isHost and net.sender and net.sender>1 then M.joiners[net.sender]=true end
         if isHost then snapshotWanted = true log("gästen redo") end
         return true
     end
@@ -2998,6 +3014,7 @@ end
 -- A new world in the same game run: the first cable scan must be a fresh
 -- baseline, or every cable of the new world looked changed and was sent.
 function M.reset()
+    M.joiners={}
     for key in pairs(M.direct) do M.clearDirect(key,false) end
     for id in pairs(M.lines) do M.clearLine(id) end
     for _,row in pairs(M.moorViews) do pcall(require("generator").clear,row) end

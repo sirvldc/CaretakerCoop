@@ -9,6 +9,7 @@ python -m pip install lupa==2.8 pyinstaller==6.22.3
 cargo build --locked --release
 cargo test --locked
 python tests/test_project.py
+python tests/test_updates.py
 python tests/rooms.py
 python tests/lan.py target/release/caretaker-coop.exe
 python tests/outage.py target/release/caretaker-coop.exe
@@ -22,6 +23,14 @@ python tools/package.py
 Place the distribution's `ue.zip` next to `launcher.py` for offline loader tests. Otherwise the launcher downloads the pinned archive from the official GitHub release. Cargo and pip need their dependencies cached for offline operation. The packaging script gathers dependency notices from the local Cargo registry and Python environment, creates portable folder and single-file PyInstaller builds, runs each headless `--self-test`, embeds matching source and verifies the output ZIP. Compare `Get-FileHash .\dist\CaretakerCoop-Windows-x64.exe` with `dist/SHA256SUMS.txt`.
 
 The ordinary build is for developers. See [EPIC.md](EPIC.md) for the distribution build and opt-in online commands.
+
+## Launcher update tests
+
+The offline tests use temporary signing keys and cover numeric release ordering, incomplete releases, HTTPS redirects, corrupted data, downgrades, self-test failure and offline fallback. Official builds use the [GitHub releases API](https://docs.github.com/en/rest/releases/releases#list-releases), SHA-256 and [Windows CNG](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptverifysignature) with a pinned ECDSA P-256 public key. Update signatures are separate from Windows Authenticode. Only the standalone EXE is an update payload for either installation format.
+
+For official releases use `python tools/package.py --public-player --sign-update`. Publish the generated update.json alongside the EXE, portable ZIP and SHA256SUMS.txt on the matching numeric vX.Y.Z tag. The private key in .local/release-signing is protected by Windows DPAPI for the signing user. Keep it private and backed up with its Windows profile. Replacing it breaks the update chain. Forks must initialize their own key once using tools/sign_update.py --initialize, change the public key and repository in updates.py and distribute their own initial launcher. Plain development builds skip updates.
+
+Before publishing a patch release, run `python tests/update_package.py --dist`. After publication, use `--github` instead. Both simulate a launcher one patch behind in an isolated cache, run the signed EXE's actual self-test and simulate an outage. Append `--open` to launch the downloaded GUI for inspection. The tests require the matching release files under dist.
 
 ## Desktop and quest verification on 2026-12-17
 

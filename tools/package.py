@@ -44,6 +44,11 @@ def notices(dst):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
+        "--sign-update",
+        action="store_true",
+        help="Official release only. Enable updates and sign the EXE metadata.",
+    )
+    parser.add_argument(
         "--public-player",
         action="store_true",
         help="Include the dedicated distribution player client from the ignored build directory",
@@ -57,6 +62,8 @@ def main():
         "--bridge", type=Path, default=Path("target/release/caretaker-coop.exe")
     )
     args = parser.parse_args()
+    if args.sign_update and not args.public_player:
+        raise ValueError("Signed updates require a public distribution build")
     if args.public_player and args.assemble:
         raise ValueError("Build public packages from scratch")
     build = Path(".local/pack")
@@ -107,6 +114,15 @@ def main():
         )
     elif (out / "player.cfg").exists():
         raise ValueError("Unexpected player configuration in output")
+    if args.sign_update:
+        if (
+            tomllib.loads(Path("Cargo.toml").read_text())["package"]["version"]
+            != launcher.updates.VERSION
+        ):
+            raise ValueError("Launcher and bridge version mismatch")
+        (out / "signed-updates").write_text(launcher.updates.VERSION, encoding="ascii")
+    elif (out / "signed-updates").exists():
+        raise ValueError("Refusing to reuse a signed output directory")
     notices(out / "Notices")
     for f in ("README.md", "LICENSE", "THIRD_PARTY.md", "TESTING.md", "EPIC.md"):
         copy(Path(f), out / f)
@@ -114,6 +130,7 @@ def main():
         Path(n)
         for n in (
             "launcher.py",
+            "updates.py",
             "Cargo.toml",
             "epic_pipe.py",
             "epic_rooms.py",
@@ -162,6 +179,10 @@ def main():
     # Include the upstream ZIP unmodified and distribute matching sources in
     # both formats. Keep the executable self-contained for offline installs.
     extras = []
+    if args.sign_update:
+        extras.extend(
+            ["--add-data", str((out / "signed-updates").resolve()) + os.pathsep + "."]
+        )
     if args.public_player:
         extras.extend(
             ["--add-data", str((out / "player.cfg").resolve()) + os.pathsep + "."]
@@ -209,6 +230,10 @@ def main():
         f"{checksum_exe}  {exe.name}\n{checksum}  {archive.name}\n", encoding="ascii"
     )
     print(exe, exe.stat().st_size, checksum_exe)
+    if args.sign_update:
+        import sign_update
+
+        sign_update.release(out.parent)
 
 
 if __name__ == "__main__":

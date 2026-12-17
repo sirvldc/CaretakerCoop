@@ -3,6 +3,7 @@
 from pathlib import Path
 import socket
 import epic_pipe, epic_session, epic_rooms, epic_sdk
+import updates
 import hashlib, hmac, ipaddress, os, re, secrets, shutil, subprocess, sys, tempfile, time, urllib.request, zipfile
 import tkinter as tk
 from tkinter import ttk, filedialog
@@ -520,7 +521,13 @@ class Launcher:
             ).grid(row=row, column=0, columnspan=3, sticky="ew", pady=4)
 
         label("CARETAKER  /  CO-OP", 0, font=("Segoe UI", 21, "bold"), fg="#ffca78")
-        label("v0.4.1    •    Online and LAN    •    Steam build " + VERSION, 1)
+        label(
+            "v"
+            + updates.VERSION
+            + "    •    Online and LAN    •    Steam build "
+            + VERSION,
+            1,
+        )
         tabs = tk.Frame(root, bg=bg)
         tabs.grid(row=2, column=0, columnspan=3, sticky="ew", pady=14)
         for option in ("Host", "Join", "Take over"):
@@ -1417,5 +1424,19 @@ if __name__ == "__main__":
         self_test()
     else:
         root = tk.Tk()
-        Launcher(root)
-        root.mainloop()
+        show, notice = True, ""
+        if sys.argv[1:2] == ["--from-updater"]:
+            if "--offline" in sys.argv:
+                notice = "Update check unavailable. Using the local version."
+            elif "--failed" in sys.argv:
+                notice = "Update failed. Kept the last working version."
+        elif getattr(sys, "frozen", False) and (ROOT / "signed-updates").is_file():
+            show, notice = updates.run(root, PROFILES / "Updates")
+        if show:
+            window = Launcher(root)
+            if notice:
+                window.status.set(notice)
+            root.deiconify()
+            root.mainloop()
+        else:
+            root.destroy()

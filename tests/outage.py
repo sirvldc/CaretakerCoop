@@ -96,6 +96,9 @@ try:
         # A regular Python file handle on Windows disallows deleting the file.
         # Queue a complete message and hold the handle past several bridge ticks.
         with (path(2) / "out.msg").open("xb") as locked:
+            # A directory notification may arrive before the first byte.
+            # The consumer must wait for the producer to finish writing.
+            time.sleep(0.055)
             locked.write(b"1|doorpos|12|held\n")
             locked.flush()
             time.sleep(0.10)

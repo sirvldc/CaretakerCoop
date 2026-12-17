@@ -335,7 +335,19 @@ impl Hub {
     fn exchange(&mut self) -> Result<()> {
         let out = self.dir.join("out.msg");
         if out.exists() {
-            let batch = mailbox_io(|| fs::read_to_string(&out))?;
+            // A Windows change notification can fire on file creation.
+            // Deny shared writes so a producer still filling the mailbox
+            // triggers our sharing-violation retry instead of a partial read.
+            let batch = mailbox_io(|| {
+                let mut options = fs::OpenOptions::new();
+                options.read(true);
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::OpenOptionsExt;
+                    options.share_mode(1); // FILE_SHARE_READ
+                }
+                std::io::read_to_string(options.open(&out)?)
+            })?;
             mailbox_io(|| fs::remove_file(&out))?;
             for line in batch.lines() {
                 let Some((dest, line)) = line.split_once('|') else {

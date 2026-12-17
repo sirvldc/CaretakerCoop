@@ -2,7 +2,7 @@
 
 ## Players
 
-Use the same supplied 0.4.14 test package on each PC. **Online** and **Public** are enabled by default. See [Host and Join](README.md#play-over-the-internet) for instructions. There are no configuration fields to fill in. Epic Connect authenticates a device user automatically. Two launchers under one Windows account may reuse the same identity.
+Update each PC to [0.4.14](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.14) before you play. **Online** and **Public** are enabled by default. See [Host and Join](README.md#play-over-the-internet) for instructions. There are no configuration fields to fill in. Epic Connect authenticates a device user automatically. Two launchers under one Windows account may reuse the same identity.
 
 On first use the launcher downloads Epic's Windows runtime, its license and notices to `%LOCALAPPDATA%\CaretakerCoop\Epic`. It checks each file against a pinned SHA-256 digest. The x64 SDK version is 1.20.1.3. If setup fails, check internet access and retry. Never disable security software to install a mod.
 

@@ -1,8 +1,8 @@
 # CaretakerCoop 0.4.14
 
-**Local test build.** Use the supplied installer on both PCs for this test. The releases page may still list the previous version.
+**Updating from 0.4.2 or newer?** Close Voyage and reopen the launcher on each PC. Confirm everyone sees **0.4.14** before hosting or joining.
 
-[**Published versions**](https://github.com/sirvldc/CaretakerCoop/releases) · [Release files and checksums](https://github.com/sirvldc/CaretakerCoop/releases) · [Report a bug](https://github.com/sirvldc/CaretakerCoop/issues)
+[**Download the Windows launcher**](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.14/CaretakerCoop-Windows-x64.exe) · [Release files and checksums](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.14) · [Report a bug](https://github.com/sirvldc/CaretakerCoop/issues)
 
 Play with up to three friends online or on a trusted LAN. The launcher includes the Rust networking bridge, Lua mod and UE4SS. No Python, Rust or separate mod loader installation is required. This experimental Windows executable has no Authenticode certificate. Keep your security protections enabled and use a disposable world.
 
@@ -43,7 +43,7 @@ Reopen the launcher on every PC before joining. **Launchers from 0.4.2 through 0
 
 ## Automatic updates
 
-**Using 0.4.1 or earlier?** Run the supplied 0.4.14 launcher once. Keep opening that EXE or the extracted portable launcher. Both official builds check this project's GitHub releases at startup, including prereleases with a signed update manifest. No GitHub login is needed. The version shown in the launcher is the version actually running.
+**Using 0.4.1 or earlier?** Download the 0.4.14 launcher above and run it once. Keep opening that EXE or the extracted portable launcher. Both official builds check this project's GitHub releases at startup, including prereleases with a signed update manifest. No GitHub login is needed. The version shown in the launcher is the version actually running.
 
 When an update is available, the launcher downloads it, verifies its signature and SHA-256 digest, runs a local self-test and opens the new version automatically. Active games and networking workers never start the updater. If the check or download fails, the launcher uses the last verified local copy or the original installation. Try again by reopening the launcher.
 

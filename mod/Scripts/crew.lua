@@ -4,6 +4,7 @@ local boat=require("boat")
 local net=require("bridge")
 local anim=require("anim")
 local gear=require("gear")
+local vehicles=require("vehicles")
 local hud=require("hud")
 local M={peers={}}
 local pc,log,mine,boxes,body,lastPoseSent,passenger
@@ -85,6 +86,8 @@ end
 local function remove(p)
     p.inv.reset()
     p.beam,p.aim,p.beamError,p.lit=nil,nil,nil,nil
+    if valid(p.actor) then p.anim.bindDriver(p.actor,nil) end
+    p.riding,p.visibilityAt=nil,nil
     p.anim.resetPawn()
     p.gear.reset()
     hud.remove(p)
@@ -133,6 +136,7 @@ function M.receive(id,m)
         q.motion=anim.motion(m[12])
         q.water=flags:find("W",1,true)~=nil
         q.ladder=flags:find("L",1,true)~=nil
+        if q.ladder then q.frames=anim.parseLadder(m[13]) end
         q.paused=flags:find("P",1,true)~=nil
         if stamp and stamp>=0 and stamp<1e8 then
             local offset=t-stamp
@@ -179,7 +183,7 @@ function M.sample(h,t)
     end
     return {motion=motion,aim=aim,turn=turn,x=a.x+(b.x-a.x)*f,y=a.y+(b.y-a.y)*f,z=a.z+(b.z-a.z)*f,
         yaw=a.yaw+((b.yaw-a.yaw+180)%360-180)*f,deck=a.deck,
-        water=at.water,ladder=at.ladder,paused=at.paused}
+        water=at.water,ladder=at.ladder,frames=at.frames,paused=at.paused}
 end
 function M.smooth(p,q,t)
     local prev=p.shown
@@ -240,38 +244,57 @@ local function place(p,t)
     local q=M.sample(p.history,p.playhead)
     local shown=M.smooth(p,q,t)
     local loc,rot={X=shown.x,Y=shown.y,Z=shown.z},Rot(0,shown.yaw,0)
-    if q.deck and q.deck~="" then
+    local driver=vehicles.driver(p.id)
+    if driver and valid(driver.CharacterLocation) then
+        loc=driver.CharacterLocation:K2_GetComponentLocation()
+        rot=driver.CharacterLocation:K2_GetComponentRotation()
+    elseif q.deck and q.deck~="" then
         local a=boat.find(q.deck)
         if not valid(a) then return end
         local mathlib=U.GetKismetMathLibrary()
         loc=mathlib:TransformLocation(a:GetTransform(),loc)
         rot=mathlib:ComposeRotators(rot,a:K2_GetActorRotation())
     end
-    boat.moveActor(p.actor,loc,rot)
+    local riding=driver~=nil
+    if q.ladder or riding then
+        -- A collision-adjusted teleport can place the remote capsule
+        -- inside the hull, away from the rung or seat.
+        p.actor:K2_SetActorLocationAndRotation(loc,rot,false,{},true)
+    else boat.moveActor(p.actor,loc,rot) end
+    p.anim.bindLadder(p.actor,q.frames,U.GetKismetMathLibrary())
     p.aim,p.lookYaw=q.aim,q.turn
     if p.aim or p.lit then
         local ok,err=pcall(M.light,p,loc,rot.Yaw)
         if not ok and not p.beamError then log("torch error %s",tostring(err)) p.beamError=true end
     end
-    if p.ladder~=q.ladder or t-(p.visibilityAt or -100)>1 then
+    if p.ladder~=q.ladder or p.riding~=riding or t-(p.visibilityAt or -100)>(q.ladder and .1 or 1) then
         p.visibilityAt=t
         p.actor:SetActorHiddenInGame(false)
         p.actor.Mesh:SetVisibility(true,false)
         p.actor.Mesh:SetHiddenInGame(false,false)
-        if p.ladder~=q.ladder then
+        p.actor.Mesh:SetOnlyOwnerSee(false)
+        p.actor.Mesh:SetOwnerNoSee(false)
+        if p.ladder~=q.ladder or p.riding~=riding then
             if q.ladder or p.ladder then log("seat %d ladder %s",p.id,tostring(q.ladder)) end
-            p.ladder=q.ladder
-            p.actor.RootComponent:SetCollisionEnabled(q.ladder and 1 or 3)
+            p.ladder,p.riding=q.ladder,riding
+            p.actor.RootComponent:SetCollisionEnabled((q.ladder or riding) and 1 or 3)
+            if q.ladder then log("seat %d ladder transforms=%s",p.id,tostring(q.frames~=nil)) end
         end
     end
+    local fallback=p.anim.guardClimb(p.actor,q.ladder and not riding,q.frames)
     if q.motion then
         local state=q.motion
         if q.paused then
             state={fwd=0,right=0,up=0,flags=state.flags:gsub("S",""),ladder=0}
         end
+        -- Older senders lack the two rig anchors. Keep a visible body
+        -- on the ladder instead of solving IK against the world origin.
+        if fallback or riding then
+            state={fwd=0,right=0,up=0,flags="-",ladder=0}
+        end
         p.anim.stamped(state)
     end
-    p.anim.applyPawn(p.actor,q.paused and {fwd=0,right=0,up=0} or nil,delay,q.ladder)
+    p.anim.applyPawn(p.actor,q.paused and {fwd=0,right=0,up=0} or nil,delay,q.ladder and not fallback and not riding)
 end
 -- Unreal stops based movement during Escape while the host still sails.
 -- Apply the saved deck offset to the actual pawn, never the menu camera,
@@ -330,7 +353,7 @@ local function send()
     if M.paused then
         M.followPaused()
         local s=lastPoseSent
-        if s then net.send("pos",s[1],s[2],s[3],s[4],s[5],string.format("%.3f",t),s[6].."P",s[7],s[8],s[9]) end
+        if s then net.send("pos",s[1],s[2],s[3],s[4],s[5],string.format("%.3f",t),s[6].."P",s[7],s[8],s[9],s[10]) end
         return
     end
     if not valid(a) then return end
@@ -379,8 +402,12 @@ local function send()
     end
     passenger=deck~="" and a:GetAddress()==body:GetAddress() and body:GetAddress() or nil
     s[9]=motion
+    if flags=="L" then
+        local okL,data=pcall(anim.ladderPose,body,U.GetKismetMathLibrary())
+        if okL then s[10]=data end
+    end
     lastPoseSent=s
-    net.send("pos",s[1],s[2],s[3],s[4],s[5],string.format("%.3f",t),s[6],s[7],s[8],s[9])
+    net.send("pos",s[1],s[2],s[3],s[4],s[5],string.format("%.3f",t),s[6],s[7],s[8],s[9],s[10])
     if body:IsA(StaticFindObject("/Script/Engine.Character")) then anim.send(body,os.clock()) end
 end
 local lastStats,serial,lastPose=-100,0,-100
@@ -405,6 +432,8 @@ function M.tick()
                 if valid(p.actor) then log("spawned slot %d %s",id,p.actor:GetFullName()) end
             end
             if valid(p.actor) then
+                p.anim.bindDriver(p.actor,vehicles.driver(id))
+                p.anim.load()
                 p.inv.tick()
                 local done,err=pcall(p.anim.effects,p.actor)
                 if not done and not p.effectError then p.effectError=true log("gesture effect: %s",tostring(err)) end

@@ -12,6 +12,7 @@ local gestures,gestureAt,puppetRef,fx=nil,-100,nil,{}
 local DIR = "/Game/Characters/Mannequins/Animations/"
 local ASSETS = {
     -- The game's seated idle (jet ski); the puppet stood upright in the gyro seat (user 2026-12-01).
+    climb="/Game/Animations/UTA/AnimSeq_Traversal_Ladder_Climb_Up_Loop.AnimSeq_Traversal_Ladder_Climb_Up_Loop",
     seated = DIR .. "Manny/MM_Jetski_Idle.MM_Jetski_Idle",
 }
 -- Set by main: true while the other player sits in a vehicle (not the boat).
@@ -189,12 +190,96 @@ local function has(flag) return want.flags:find(flag, 1, true) ~= nil end
 function M.mesh(puppet) return puppet.Mesh end
 
 local ABP_UPDATE = "/Game/Characters/Mannequins/Animations/ABP_Manny_New.ABP_Manny_New_C:BlueprintUpdateAnimation"
+-- The ladder control rig consumes both transforms in world space.
+-- Transmit them relative to the climber to follow the receiving hull.
+function M.ladderPose(body,lib)
+    local ai=body.Mesh:GetAnimInstance()
+    local base=body:GetTransform()
+    local data={}
+    for _,tr in ipairs({ai.CurrentLadderTransform,ai.CurrentAttachmentTransform}) do
+        local rel=lib:MakeRelativeTransform(tr,base)
+        local p,q,s=rel.Translation,rel.Rotation,rel.Scale3D
+        for _,n in ipairs({p.X,p.Y,p.Z,q.X,q.Y,q.Z,q.W,s.X,s.Y,s.Z}) do
+            data[#data+1]=string.format("%.5f",n)
+        end
+    end
+    local o=body.CurrentLadderOffset
+    data[#data+1]=string.format("%.2f,%.2f,%.2f,%.2f,%.2f",body.CurrentLadderHeight,
+        body.CurrentLadderSpeed,o.X,o.Y,o.Z)
+    return table.concat(data,",")
+end
+function M.parseLadder(data)
+    if type(data)~="string" or #data>384 then return end
+    local f={}
+    for item in data:gmatch("[^,]+") do
+        local n=tonumber(item)
+        if not n or n~=n or math.abs(n)>5000 then return end
+        f[#f+1]=n
+    end
+    if #f~=20 and #f~=25 then return end
+    local frames={}
+    for i=1,11,10 do
+        local x,y,z,w=f[i+3],f[i+4],f[i+5],f[i+6]
+        local d=math.sqrt(x*x+y*y+z*z+w*w)
+        if d<.98 or d>1.02 then return end
+        for j=i+7,i+9 do if math.abs(f[j])<.01 or math.abs(f[j])>100 then return end end
+        frames[#frames+1]={Translation={X=f[i],Y=f[i+1],Z=f[i+2]},
+            Rotation={X=x/d,Y=y/d,Z=z/d,W=w/d},Scale3D={X=f[i+7],Y=f[i+8],Z=f[i+9]}}
+    end
+    if f[21] then
+        frames.height,frames.speed=f[21],f[22]
+        frames.offset={X=f[23],Y=f[24],Z=f[25]}
+    end
+    return frames
+end
 local pawnAi, override, overrideKey, hooked
+local ladderWorld,vehicle,layer,detached,climbAnim
+function M.bindLadder(puppet,frames,lib)
+    if frames and frames.height then
+        puppet.CurrentLadderHeight=frames.height
+        puppet.CurrentLadderSpeed=frames.speed
+        puppet.CurrentLadderOffset=frames.offset
+    elseif ladderWorld then
+        puppet.CurrentLadderHeight,puppet.CurrentLadderSpeed=0,0
+        puppet.CurrentLadderOffset={X=0,Y=0,Z=0}
+    end
+    ladderWorld=nil
+    if frames then
+        local base=puppet:GetTransform()
+        ladderWorld={lib:ComposeTransforms(frames[1],base),lib:ComposeTransforms(frames[2],base)}
+    end
+end
+function M.bindDriver(puppet,a)
+    if (not vehicle and not a) or (vehicle and vehicle:IsValid() and a and vehicle:GetAddress()==a:GetAddress()) then return end
+    if layer then
+        pcall(function() puppet.Mesh:UnlinkAnimClassLayers(layer) end)
+        pcall(function() puppet.PossessedVehicle=nil end)
+        layer=nil
+    end
+    vehicle=a
+    if not a or a:GetClass():GetFName():ToString()~="BP_Forklift_Possesable_C" then return end
+    local cls=StaticFindObject("/Game/Characters/Mannequins/Animations/ABP_Manny_ForkLift.ABP_Manny_ForkLift_C")
+    if not (cls and cls:IsValid()) then return end
+    local ok,err=pcall(function()
+        puppet.PossessedVehicle=a
+        puppet.Mesh:LinkAnimClassLayers(cls)
+        layer=cls
+        log("animation: linked remote forklift driver")
+    end)
+    if not ok then
+        pcall(function() puppet.PossessedVehicle=nil end)
+        log("driver layer: %s",tostring(err))
+    end
+end
 local function writeOverride(ctx)
     if not (pawnAi and override) then return end
     pcall(function()
         local x = ctx:get()
         if x:GetAddress() ~= pawnAi then return end
+        if ladderWorld and override.IsUsingLadder then
+            x.CurrentLadderTransform=ladderWorld[1]
+            x.CurrentAttachmentTransform=ladderWorld[2]
+        end
         for k,v in pairs(override) do x[k]=v end
         if override.IsUsingLadder and not M.ladderSeen and x.IsUsingLadder
             and x.IsClimbingLadder==override.IsClimbingLadder then
@@ -249,6 +334,44 @@ end
 
 -- Every frame with the puppet character. vel is its shown movement in its own
 -- frame (cm/s), delay how far behind the other player it is shown.
+-- The rig uses a real attachment parent which a remote body may lack.
+-- If the animated pelvis leaves the capsule, keep climbing in place
+-- with the game's traversal sequence until the player steps off.
+function M.guardClimb(puppet,climbing,frames)
+    if not climbing then
+        detached=nil
+        if climbAnim then
+            local ai=puppet.Mesh:GetAnimInstance()
+            pcall(function() ai:Montage_Stop(.12,climbAnim) end)
+            climbAnim=nil
+        end
+        return false
+    end
+    local mesh=puppet.Mesh
+    if not frames then detached=true end
+    if not detached and mesh:DoesSocketExist(FName("pelvis")) then
+        local l,p=puppet:K2_GetActorLocation(),mesh:GetSocketLocation(FName("pelvis"))
+        local d=(p.X-l.X)^2+(p.Y-l.Y)^2+(p.Z-l.Z)^2
+        if d>75^2 then
+            detached=true
+            log("ladder: pelvis %.1f cm from capsule, using traversal animation",math.sqrt(d))
+        end
+    end
+    if detached then
+        local clip=asset("climb")
+        if clip then
+            local ai=mesh:GetAnimInstance()
+            if not climbAnim then
+                climbAnim=ai:PlaySlotAnimationAsDynamicMontage(clip,FName(SEAT_SLOT),.12,.12,1,100000,-1,0)
+            end
+            if climbAnim and climbAnim:IsValid() then
+                local rate=frames and frames.speed
+                if rate then ai:Montage_SetPlayRate(climbAnim,math.max(-2,math.min(2,rate/100))) end
+            end
+        end
+    end
+    return detached
+end
 function M.applyPawn(puppet, vel, delay, climbing)
     local ai = puppet.Mesh:GetAnimInstance()
     if not (ai and ai:IsValid()) then return end
@@ -274,8 +397,9 @@ function M.applyPawn(puppet, vel, delay, climbing)
     cm.Velocity = world
     cm.Acceleration = world
     puppet.RootComponent.ComponentVelocity = world
+    if not want and vehicle then want={flags="-",ladder=0,fwd=0,right=0,up=0} end
     if not want then override, overrideKey = nil, nil return end
-    local seated = M.seated()
+    local seated = (vehicle~=nil or M.seated()) and layer==nil
     -- This runs every frame, so the table is only built when the states change:
     -- rebuilding it was seven string searches and a new table each frame.
     local key = tostring(climbing) .. want.flags .. "|" .. (want.ladder or 0) .. "|" .. (seated and "1" or "0")
@@ -314,6 +438,7 @@ end
 function M.resetPawn()
     interact.clear(fx)
     M.ladderSeen=nil
+    ladderWorld,vehicle,layer,detached,climbAnim=nil,nil,nil,nil,nil
     stampedAt,animSeq,actionSeq=-100,-1,-1
     gestures,puppetRef,want=nil,nil,nil
     pawnAi, override, overrideKey, seatedPlaying, action = nil, nil, nil, false, nil

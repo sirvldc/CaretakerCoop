@@ -24,6 +24,17 @@ Place the distribution's `ue.zip` next to `launcher.py` for offline loader tests
 
 The ordinary build is for developers. See [EPIC.md](EPIC.md) for the distribution build and opt-in online commands.
 
+## Synchronization tests for 0.4.15
+
+On Steam build 27464364, six separate runs used a real guest and a scripted host with a copied checkpoint. After each run, the test restored the installed scripts and verified the original save hashes. The official 0.4.15 release uses the same gameplay scripts as the final preview. Its public lobby list is separate from the preview and earlier versions.
+
+- The first guest received 105 vehicle messages during a moving-hull replay. The camera was too far away to check the driver's pose. The two close-up runs used a stationary room. The game linked the forklift animation layer, displayed a driver at the controls and reported collision off while driven and back on after exit. Real wheel contact, cargo and suspension on a pitching deck still need a two-player test.
+- The second run reproduced a displaced climber even though the game reported a visible mesh. The third detected a 77 cm displacement, switched to the traversal sequence and displayed the animated body beneath the marker. The simulated host used synthetic ladder transforms. Check the ship's actual rungs from both directions.
+- The close-up runs showed a blue segment at the remote hand, a separate rope and a released end at the supplied position. Both runs also resolved the recorded boat and quay sockets. The replacement lines are straight, visual-only segments. A rendered line does not prove a native connection, power flow or mooring tension. The last three tests used a copy of the affected guest world. The first restored mutual socket references while the cable still reported a loose end. Calling the socket's cable attachment method separately fixed that discrepancy. In the next two tests, each reconnection was checked against the native cable flag and both socket references. The last camera test also displayed the loose plug and hanging lead at the remote hand. Straight fallback segments can clip through obstructions. The floor position was scripted. Exact agreement after a physics drop on two live PCs is unverified.
+- Run the project tests above. The line tests cover free and occupied sockets, a reversed lead, a retracted rope, late hand updates, cleanup and a deck moving beneath a dropped tip. Vehicle tests cover pitch-independent deck height changes, yaw wrap, seat isolation, stale packets, driver exit and timeout. The animation test checks ladder transforms, invalid data and the displaced-body fallback.
+
+For the next live check, leave one end on a battery, carry the other, drop it on a moving deck, then connect it to an extender. Compare the power meter and blue cable on both PCs. Repeat from the opposite seat. Connect each mooring, let go, then check for any leftover line. Drive a loaded forklift across a wave, exit and let the other player take over. Check for cargo movement, a stuck seat or a duplicate vehicle.
+
 ## Synchronization tests for 0.4.14
 
 - Steam build 27464364 accepted a host on a copied checkpoint. A second Steam launch returned 0 without starting another game. The second standalone launch and a separate attempt using the installed Unreal executable both exited with code 53. No second game heartbeat was observed. This run does not establish that two live games, two GPUs or two Epic users stay synchronized.

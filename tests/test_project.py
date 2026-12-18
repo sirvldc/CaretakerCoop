@@ -277,6 +277,12 @@ class Gameplay(unittest.TestCase):
     def test_swarm_death_confirmation_and_reuse(self):
         self.lua.execute((ROOT / "tests/swarm_sync.lua").read_text())
 
+    def test_line_rendering(self):
+        self.lua.execute((ROOT / "tests/line_render.lua").read_text())
+
+    def test_deck_vehicle(self):
+        self.lua.execute((ROOT / "tests/deck_motion.lua").read_text())
+
     def test_cable_transitions(self):
         self.lua.execute((ROOT / "tests/cable_sync.lua").read_text())
 

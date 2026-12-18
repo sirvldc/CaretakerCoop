@@ -112,34 +112,109 @@ local function apply(s,old,want)
 end
 -- The native wire can be gone after a rebuild. A presentation-only span
 -- follows the two real sockets and cannot push the deck or carry power.
+-- A simulated CableComponent can whip across the deck when its endpoints
+-- move on different clocks. Render a single rigid, non-physical segment
+-- between the current world points. Only load these fixed assets on tick.
+local paths={
+    cylinder="/Engine/BasicShapes/Cylinder.Cylinder",
+    plug="/Game/AssetSets/Sockets/Electric_Socket_Free.Electric_Socket_Free",
+    electric="/Game/Materials/Cables/MI_ConnectCable_Electric.MI_ConnectCable_Electric",
+    rope="/Game/Materials/Cables/MI_AnchorCable.MI_AnchorCable"
+}
+local assets,wanted={},{}
+local function asset(k)
+    if not valid(assets[k]) then
+        assets[k]=StaticFindObject(paths[k])
+        if not valid(assets[k]) then wanted[k]=true return end
+    end
+    return assets[k]
+end
+local function remove(c)
+    if valid(c) then
+        pcall(function() c:SetVisibility(false,false) end)
+        c:K2_DestroyComponent(c)
+    end
+end
 local function clear(r)
-    if valid(r.span) then r.span:K2_DestroyComponent(r.span) end
-    r.span,r.other=nil,nil
+    if r.tail then clear(r.tail) r.tail=nil end
+    remove(r.plug)
+    remove(r.span)
+    r.span,r.host,r.style,r.plug=nil,nil,nil,nil
+end
+local function component(owner,p,mesh,material)
+    local c=owner:AddComponentByClass(StaticFindObject("/Script/Engine.StaticMeshComponent"),true,
+        {Translation=p,Rotation={X=0,Y=0,Z=0,W=1},Scale3D={X=1,Y=1,Z=1}},false)
+    if not valid(c) then return end
+    c:SetVisibility(false,false)
+    c:SetCollisionEnabled(0)
+    c:SetGenerateOverlapEvents(false)
+    c:SetStaticMesh(mesh)
+    if material then c:SetMaterial(0,material) end
+    c:SetHiddenInGame(false,false)
+    return c
+end
+function G.render(r,owner,x,y,rope)
+    local delta={X=y.X-x.X,Y=y.Y-x.Y,Z=y.Z-x.Z}
+    local d=math.sqrt(delta.X^2+delta.Y^2+delta.Z^2)
+    if not valid(owner) or not (d>=1 and d<=10000) then clear(r) return end
+    local style=rope and "rope" or "electric"
+    local center={X=(x.X+y.X)/2,Y=(x.Y+y.Y)/2,Z=(x.Z+y.Z)/2}
+    local rotation=StaticFindObject("/Script/Engine.Default__KismetMathLibrary"):MakeRotFromZ(delta)
+    local width=rope and .06 or .045
+    if not valid(r.span) or r.host~=owner:GetAddress() or r.style~=style then
+        clear(r)
+        local mesh,material=asset("cylinder"),asset(style)
+        if not mesh or not material then return end
+        r.span=component(owner,center,mesh,material)
+        if not r.span then return end
+        r.host,r.style=owner:GetAddress(),style
+    end
+    r.span:K2_SetWorldLocationAndRotation(center,rotation,false,{},true)
+    r.span:SetWorldScale3D({X=width,Y=width,Z=d/100})
+    r.span:SetVisibility(true,false)
+    return d
+end
+function G.loose(r,owner,a,b)
+    local held=r.state:match("^hand") and not r.weapon and not r.rope
+    local tip
+    if held and (a.X-b.X)^2+(a.Y-b.Y)^2+(a.Z-b.Z)^2>45^2 then
+        local first=r.state=="handA"
+        tip=first and a or b
+        local low={X=tip.X,Y=tip.Y,Z=tip.Z-23}
+        if first then a=low else b=low end
+    end
+    local d=G.render(r,owner,a,b,r.rope)
+    if d and tip then
+        r.tail=r.tail or {}
+        G.render(r.tail,owner,tip,r.state=="handA" and a or b,false)
+    elseif r.tail then clear(r.tail) r.tail=nil end
+    if d and not r.rope and r.state=="ground" and r.side then tip=r.side=="A" and b or a end
+    if d and tip then
+        if not valid(r.plug) then
+            local mesh=asset("plug")
+            if mesh then r.plug=component(owner,tip,mesh) end
+        end
+        if valid(r.plug) then
+            r.plug:K2_SetWorldLocationAndRotation(tip,Rot(90,0,0),false,{},true)
+            r.plug:SetVisibility(true,false)
+        end
+    else remove(r.plug) r.plug=nil end
+    return d
 end
 function G.span(r,s,b,v,rope)
-    if valid(r.span) and r.start==s:GetAddress() and r.other==b:GetAddress() then return end
-    clear(r)
-    local cls=StaticFindObject("/Script/CableComponent.CableComponent")
-    if not valid(cls) then return end
-    local x,y=s:K2_GetComponentLocation(),b:K2_GetComponentLocation()
-    local d=math.sqrt((x.X-y.X)^2+(x.Y-y.Y)^2+(x.Z-y.Z)^2)
-    if d<1 or d>5000 then return end
-    local c=s:GetOwner():AddComponentByClass(cls,true,{Translation=x,
-        Rotation={X=0,Y=0,Z=0,W=1},Scale3D={X=1,Y=1,Z=1}},false)
-    if not valid(c) then return end
-    r.span=c
-    c:SetCollisionEnabled(0)
-    c.bEnableCollision=false
-    c.CableWidth,c.CableLength,c.CableGravityScale=3.5,d,0
-    if rope then c.CableWidth,c.CableLength,c.CableGravityScale=6,d*1.03,0.2 end
-    c.bAttachStart,c.bAttachEnd=true,true
-    c:K2_AttachToComponent(s,FName("None"),2,2,1,false)
-    c.EndLocation={X=0,Y=0,Z=0}
-    c:SetAttachEndToComponent(b,FName("None"))
-    c:SetHiddenInGame(false,false)
-    c:SetVisibility(true,false)
-    r.start,r.other=s:GetAddress(),b:GetAddress()
-    log("%s: replacement span %s length %.1f",rope and "mooring" or "generator",v,d)
+    r.startSocket,r.endSocket=s,b
+    local first=not valid(r.span)
+    local d=G.render(r,s:GetOwner(),s:K2_GetComponentLocation(),b:K2_GetComponentLocation(),rope)
+    if first and d then log("%s: replacement span %s length %.1f",rope and "mooring" or "generator",v,d) end
+end
+function G.follow(r,rope)
+    if not r.span then return end
+    local s,b=r.startSocket,r.endSocket
+    if not valid(s) or not valid(b) then clear(r) return end
+    G.render(r,s:GetOwner(),s:K2_GetComponentLocation(),b:K2_GetComponentLocation(),rope)
+end
+function G.frame()
+    for _,r in pairs(rows) do if r.span then G.follow(r) end end
 end
 G.clear=clear
 local function display(r,s,v)
@@ -187,6 +262,14 @@ function G.init(p,n,l,t,h) power,net,log,now,host=p,n,l,t,h end
 function G.tick()
     if now()<due then return end
     due=now()+0.2
+    for k in pairs(wanted) do
+        if now()>=(G[k] or 0) then
+            G[k],wanted[k]=now()+10,nil
+            local ok,obj=pcall(LoadAsset,paths[k])
+            if ok and valid(obj) then assets[k]=obj
+            else log("line material or mesh unavailable %s",k) end
+        end
+    end
     if now()>=scan then scan=now()+0.8 pcall(discover) end
     for k,r in pairs(rows) do
         if now()-(r.seen or r.stamp)>16 then pcall(clear,r) rows[k]=nil

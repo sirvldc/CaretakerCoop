@@ -40,3 +40,22 @@ copy.handle({"anim","12","77","0","0","S","0"})
 copy.handle({"anim","11","0","0","0","-","0"})
 copy.applyPawn(actor,nil,0,false)
 assert(actor.CharacterMovement.Velocity.X==77,"late animation rewound a newer sample")
+
+local packed="25,0,-80,0,0,0,1,1,1,1,25,0,120,0,0,0,1,1,1,1,80,70,0,0,0"
+local frames=assert(anim.parseLadder(packed))
+assert(frames.height==80 and frames.speed==70 and frames[2].Translation.Z==120)
+assert(not anim.parseLadder(packed:gsub("^25","nan")))
+assert(not anim.parseLadder(packed:gsub("0,0,0,1","0,0,0,0")))
+local lib={ComposeTransforms=function(_,x,base) return {z=x.Translation.Z+base} end}
+function actor:GetTransform()return 100 end
+copy.bindLadder(actor,frames,lib)
+apply(b)
+assert(ai.CurrentLadderTransform.z==20 and ai.CurrentAttachmentTransform.z==220 and actor.CurrentLadderHeight==80)
+copy.bindLadder(actor,nil,lib)
+assert(actor.CurrentLadderHeight==0)
+function FName(s)return s end
+function actor:K2_GetActorLocation()return {X=5,Y=4,Z=3}end
+function actor.Mesh:DoesSocketExist(n)return n=="pelvis" end
+function actor.Mesh:GetSocketLocation()return {X=5,Y=4,Z=80}end
+assert(copy.guardClimb(actor,true,frames),"detached ladder mesh")
+assert(not copy.guardClimb(actor,false,nil))

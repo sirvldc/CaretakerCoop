@@ -15,7 +15,7 @@ local BOAT_CLASS = "/Script/Voyage.VoyageBoatPawn"
 local DRONE_CLASS = "/Script/Voyage.VoyageVehicleCameraDronePawn"
 local PERSIST_CLASS = "/Script/Voyage.VoyagePersistentActorComponent"
 local SCAN_EVERY = 5
-local SEND_EVERY = 0.05
+local SEND_EVERY = 0.045
 local REST_SPEED = 5        -- cm/s
 local REST_SECONDS = 2
 local DELAY = 0.1
@@ -68,20 +68,68 @@ local function actorOf(key)
     if a and a:IsValid() then return a end
 end
 
-local function setPhysics(key, a, on)
-    local root = a.RootComponent
-    if not (root and root:IsValid()) then return end
-    if on then
-        if physicsOff[key] then
-            pcall(function() root:SetSimulatePhysics(true) end)
-            pcall(function() root:WakeAllRigidBodies() end)
-            physicsOff[key] = nil
-        end
-    elseif not physicsOff[key] then
-        local okS, sim = pcall(function() return root:IsSimulatingPhysics(FName("None")) end)
-        if okS and sim then pcall(function() root:SetSimulatePhysics(false) end) end
-        physicsOff[key] = true
+local function valid(a) return a and a:IsValid() end
+local function forklift(a)
+    return a:GetClass():GetFName():ToString()=="BP_Forklift_Possesable_C"
+end
+local function kml() return StaticFindObject("/Script/Engine.Default__KismetMathLibrary") end
+local wheels={"FrontWheelLeft","FrontWheelRight","RearWheelLeft","RearWheelRight"}
+local function restore(key)
+    local f=physicsOff[key]
+    physicsOff[key]=nil
+    if not f or not valid(f.actor) then return end
+    if f.taken then
+        pcall(function() f.actor.IsPossessed=f.possessed end)
+        pcall(function() f.actor.InteractiveObject:SetInteractiveState(true) end)
     end
+    if f.fork then
+        pcall(function() f.actor:SetActorEnableCollision(f.collision) end)
+        for w,on in pairs(f.wheels) do
+            if valid(w) then pcall(function() w.bWheelEnabled=on end) end
+        end
+    end
+    for part,sim in pairs(f.parts) do
+        if valid(part) and sim then pcall(function() part:SetSimulatePhysics(true) part:WakeAllRigidBodies() end) end
+    end
+end
+local function follow(key,a,taken)
+    local f=physicsOff[key]
+    if f and (not valid(f.actor) or f.actor:GetAddress()~=a:GetAddress()) then restore(key) f=nil end
+    if not f then
+        f={actor=a,parts={},wheels={},fork=forklift(a),taken=false,possessed=a.IsPossessed}
+        physicsOff[key]=f
+        local function freeze(part)
+            if not valid(part) then return end
+            local sim=part:IsSimulatingPhysics(FName("None"))
+            f.parts[part]=sim
+            if sim then part:SetSimulatePhysics(false) end
+        end
+        freeze(a.RootComponent)
+        if f.fork then
+            f.collision=a:GetActorEnableCollision()
+            freeze(a.Fork)
+            for _,name in ipairs(wheels) do
+                local w=a[name]
+                if valid(w) then f.wheels[w]=w.bWheelEnabled w.bWheelEnabled=false end
+            end
+        end
+    end
+    if f.taken~=taken then
+        f.taken=taken
+        if f.fork then
+            a:SetActorEnableCollision(not taken and f.collision)
+            log("forklift %s driver=%s collision=%s",key,tostring(taken),tostring(a:GetActorEnableCollision()))
+        end
+        pcall(function() a.IsPossessed=taken or f.possessed end)
+        pcall(function() a.InteractiveObject:SetInteractiveState(not taken) end)
+    end
+end
+local function release(key)
+    restore(key)
+    remote[key],peerDrives[key],owner[key]=nil,nil,nil
+end
+function M.depart(slot)
+    for key,r in pairs(remote) do if r.slot==slot then release(key) end end
 end
 
 local function f1(v) return string.format("%.1f", v or 0) end
@@ -91,14 +139,42 @@ local function send(key, a)
     local t = now()
     local s = sent[key]
     if s and t - s.t < SEND_EVERY then return end
-    local still = 0
-    if s then
-        local d = math.sqrt((l.X - s.l.X) ^ 2 + (l.Y - s.l.Y) ^ 2 + (l.Z - s.l.Z) ^ 2)
-        if d / math.max(t - s.t, 0.001) < REST_SPEED then still = s.still + (t - s.t) end
+    local seat=driving==key
+    local deck,localPos,localRot,parts="",l,r,{}
+    local nextTrace,b=s and s.nextTrace,s and s.boat
+    if forklift(a) then
+        -- Forklifts use wheel traces, not Character.BasedMovement.
+        if not nextTrace or t>=nextTrace then
+            b=require("props").deckBoat(l,a)
+            nextTrace=t+.2
+        end
+        local mathlib=kml()
+        if valid(b) then
+            deck=boat.keyOf(b) or ""
+            localPos=mathlib:InverseTransformLocation(b:GetTransform(),l)
+            localRot=mathlib:InverseTransformRotation(b:GetTransform(),r)
+        end
+        local function add(v,rot)
+            for _,x in ipairs({v.X,v.Y,v.Z,RotP(rot),rot.Yaw,rot.Roll}) do parts[#parts+1]=f1(x) end
+        end
+        add(localPos,localRot)
+        if valid(a.Fork) and valid(a.SteeringWheel) then
+            local tr=a:GetTransform()
+            add(mathlib:InverseTransformLocation(tr,a.Fork:K2_GetComponentLocation()),
+                mathlib:InverseTransformRotation(tr,a.Fork:K2_GetComponentRotation()))
+            local sw=a.SteeringWheel.RelativeRotation
+            parts[13],parts[14],parts[15]=f1(RotP(sw)),f1(sw.Yaw),f1(sw.Roll)
+        end
     end
-    sent[key] = { t = t, l = { X = l.X, Y = l.Y, Z = l.Z }, still = still }
-    net.send("veh", key, f1(l.X), f1(l.Y), f1(l.Z), f1(RotP(r)), f1(r.Yaw), f1(r.Roll), driving == key and "1" or "0",
-        string.format("%.3f", t))
+    local still=0
+    if s and s.deck==deck and seat==s.seat then
+        local d=math.sqrt((localPos.X-s.l.X)^2+(localPos.Y-s.l.Y)^2+(localPos.Z-s.l.Z)^2)
+        if d/math.max(t-s.t,.001)<REST_SPEED then still=s.still+(t-s.t) end
+    end
+    sent[key]={t=t,l={X=localPos.X,Y=localPos.Y,Z=localPos.Z},still=still,
+        seat=seat,deck=deck,boat=b,nextTrace=nextTrace}
+    net.send("veh",key,f1(l.X),f1(l.Y),f1(l.Z),f1(RotP(r)),f1(r.Yaw),f1(r.Roll),seat and "1" or "0",
+        string.format("%.3f",t),deck,table.unpack(parts))
 end
 
 -- Condition: the gyro was "all broken" in one game only (user 2026-12-01). A vehicle's
@@ -153,37 +229,62 @@ local function wrap(a) return (a + 180) % 360 - 180 end
 
 local function lerp(a, b, k) return a + (b - a) * k end
 
--- Every frame: copies of vehicles the other player owns.
+local function blend(x,y,f) return x+wrap(y-x)*f end
+local function rotation(a,b,k)
+    return Rot(blend(RotP(a),RotP(b),k),blend(a.Yaw,b.Yaw,k),blend(a.Roll,b.Roll,k))
+end
+local function point(a,b,k)
+    return {X=lerp(a.X,b.X,k),Y=lerp(a.Y,b.Y,k),Z=lerp(a.Z,b.Z,k)}
+end
+local function place(key,rem,a,t)
+    local show=math.max(rem.shown or -math.huge,t-rem.offset-DELAY)
+    rem.shown=show
+    local buf=rem.buf
+    while #buf>2 and buf[2].st<=show do table.remove(buf,1) end
+    local p,q=buf[1],buf[2] or buf[1]
+    local k=q.st>p.st and math.max(0,math.min(1,(show-p.st)/(q.st-p.st))) or 1
+    local l,r=point(p.l,q.l,k),rotation(p.r,q.r,k)
+    if rem.deck~="" then
+        local b=boat.find(rem.deck)
+        if not valid(b) then return end
+        l=kml():TransformLocation(b:GetTransform(),l)
+        r=kml():ComposeRotators(r,b:K2_GetActorRotation())
+    end
+    follow(key,a,rem.drives)
+    a:K2_SetActorLocationAndRotation(l,r,false,{},true)
+    if p.fork and q.fork and forklift(a) and valid(a.Fork) and valid(a.SteeringWheel) then
+        local lib=kml()
+        a.Fork:K2_SetWorldLocationAndRotation(lib:TransformLocation(a:GetTransform(),point(p.fork,q.fork,k)),
+            lib:ComposeRotators(rotation(p.tilt,q.tilt,k),r),false,{},true)
+        a.SteeringWheel:K2_SetRelativeRotation(rotation(p.steer,q.steer,k),false,{},true)
+    end
+end
 function M.frame()
-    local t = now()
-    for key, rem in pairs(remote) do
-        local a = owner[key] == "peer" and actorOf(key)
-        if a and #rem.buf > 0 then
-            local show = t - (rem.offset or 0) - DELAY
-            local p0, p1 = rem.buf[1], rem.buf[#rem.buf]
-            for i = 1, #rem.buf - 1 do
-                if rem.buf[i].st <= show and rem.buf[i + 1].st >= show then p0, p1 = rem.buf[i], rem.buf[i + 1] break end
+    local t=now()
+    for key,rem in pairs(remote) do
+        if t-rem.at>2.5 then release(key)
+        elseif owner[key]=="peer" then
+            local a=actorOf(key)
+            if a then
+                local ok,err=pcall(place,key,rem,a,t)
+                if not ok and not rem.error then rem.error=true log("vehicle pose %s: %s",key,tostring(err)) end
             end
-            local k = (p1.st > p0.st) and math.min(math.max((show - p0.st) / (p1.st - p0.st), 0), 1) or 1
-            local loc = { X = lerp(p0.l.X, p1.l.X, k), Y = lerp(p0.l.Y, p1.l.Y, k), Z = lerp(p0.l.Z, p1.l.Z, k) }
-            local rot = Rot(RotP(p0.r) + wrap(RotP(p1.r) - RotP(p0.r)) * k, p0.r.Yaw + wrap(p1.r.Yaw - p0.r.Yaw) * k, p0.r.Roll + wrap(p1.r.Roll - p0.r.Roll) * k)
-            pcall(boat.moveActor, a, loc, rot)
         end
     end
 end
-
--- The other player sits in a vehicle (a veh with driving set in the last second).
-function M.peerSeated()
-    local t = now()
-    for _, at in pairs(peerDrives) do if at and t - at < 1 then return true end end
-    return false
+function M.driver(slot)
+    for key,r in pairs(remote) do
+        if r.slot==slot and r.drives and now()-r.at<1 then return actorOf(key) end
+    end
 end
+function M.peerSeated(slot) return M.driver(slot)~=nil end
 
 function M.init(netModule, logFn, localPCFn, nowFn, boatModule)
     net, log, localPC, now, boat = netModule, logFn, localPCFn, nowFn, boatModule
 end
 
 function M.reset()
+    for key in pairs(physicsOff) do restore(key) end
     vehicles, owner, sent, remote, physicsOff, lastScan, driving, peerDrives = {}, {}, {}, {}, {}, -100, nil, {}
     durSeen, durSet, durAt = {}, {}, -100
 end
@@ -194,19 +295,20 @@ function M.tick()
     local mine
     if pawn and pawn:IsValid() then
         local vc = StaticFindObject(VEHICLE_CLASS)
-        if vc and vc:IsValid() and pawn:IsA(vc) then mine = keyOf(pawn) end
+        if vc and vc:IsValid() and pawn:IsA(vc) and not boat.isBoat(pawn) and not pawn:IsA(StaticFindObject(DRONE_CLASS)) then mine = keyOf(pawn) end
         if mine and not vehicles[mine] then vehicles[mine] = pathOf(pawn) end
     end
     if mine ~= driving then
         log("fordon: %s", mine and ("jag kör " .. mine) or ("lämnade " .. tostring(driving)))
         if mine and peerDrives[mine] and now() - peerDrives[mine] < 2 then log("fordon %s: jag satte mig fast den andra sitter i den", mine) end
+        if driving then sent[driving]=nil end
         driving = mine
     end
     if mine and owner[mine] ~= "me" then
         owner[mine] = "me"
         remote[mine] = nil
-        local a = actorOf(mine)
-        if a then setPhysics(mine, a, true) end
+        peerDrives[mine]=nil
+        restore(mine)
         log("fordon %s: jag kör, jag äger", mine)
     end
     local okD, errD = pcall(sendDurability)
@@ -216,7 +318,10 @@ function M.tick()
             local a = actorOf(key)
             if a then
                 local s = sent[key]
-                if key == driving or not s or s.still < REST_SECONDS then pcall(send, key, a) end
+                if key==driving or not s or s.still<REST_SECONDS or (s.deck~="" and now()-s.t>.5) then
+                    local ok,err=pcall(send,key,a)
+                    if not ok and not M.sendError then M.sendError=true log("vehicle send: %s",tostring(err)) end
+                end
             end
         end
     end
@@ -230,36 +335,58 @@ function M.handle(msg)
     end
     if msg[1] ~= "veh" then return false end
     local key = msg[3]
-    if key == driving then return true end      -- the driver keeps it
-    local l = { X = tonumber(msg[4]), Y = tonumber(msg[5]), Z = tonumber(msg[6]) }
-    local r = Rot(tonumber(msg[7]) or 0, tonumber(msg[8]) or 0, tonumber(msg[9]) or 0)
-    if not (l.X and l.Y and l.Z) then return true end
-    if owner[key] ~= "peer" then
-        owner[key] = "peer"
-        sent[key] = nil
-        log("fordon %s: den andra %s, den andra äger", key, msg[10] == "1" and "kör" or "flyttar")
+    local slot=net.sender
+    if not slot or not key or not key:match("^v%-?%d+$") or key==driving then return true end
+    local drives=msg[10]=="1"
+    if not drives and (msg[10]~="0" or owner[key]=="me") then return true end
+    local t,st,seq=now(),tonumber(msg[11]),tonumber(msg[2])
+    if not (st and st>=0 and st<1e8 and seq and seq>=0 and seq<1e16) then return true end
+    local rem=remote[key]
+    if rem and rem.slot~=slot then
+        if not drives or (rem.drives and t-rem.at<2) then return true end
+        rem=nil
     end
-    local a = actorOf(key)
-    if a then setPhysics(key, a, false) end
-    -- One pilot: the copy of a vehicle the other player sits in is marked taken
-    -- here, so this player cannot get into the same seat (user 2026-12-01).
-    -- IsPossessed alone did not stop the second player (user 2026-12-01): the
-    -- copy's own interaction (enter) is switched off as well.
-    local drives = msg[10] == "1"
-    if a and drives ~= (peerDrives[key] ~= nil) then
-        pcall(function() a.IsPossessed = drives end)
-        local okI, errI = pcall(function() a.InteractiveObject:SetInteractiveState(not drives) end)
-        log("fordon %s: den andra %s, kopian upptagen %s, insteg %s", key, drives and "sitter i" or "klev ur", tostring(a.IsPossessed),
-            okI and (drives and "av" or "på") or tostring(errI))
+    if rem and seq<=rem.seq then return true end
+    local deck=msg[12] or ""
+    if #deck>512 then return true end
+    local function read(i,n,limit)
+        local fields={}
+        for j=i,i+n-1 do
+            local v=tonumber(msg[j])
+            if not v or v~=v or math.abs(v)>limit then return end
+            fields[#fields+1]=v
+        end
+        return table.unpack(fields)
     end
-    peerDrives[key] = drives and now() or nil
-    local st = tonumber(msg[11]) or now()
-    local rem = remote[key] or { buf = {} }
-    local off = now() - st
-    if not rem.offset or off < rem.offset then rem.offset = off end
-    rem.buf[#rem.buf + 1] = { st = st, l = l, r = r }
-    while #rem.buf > 20 do table.remove(rem.buf, 1) end
-    remote[key] = rem
+    local function pose(i,limit)
+        local x,y,z=read(i,3,limit)
+        local p,h,r=read(i+3,3,360)
+        if x and p then return {X=x,Y=y,Z=z},Rot(p,h,r) end
+    end
+    local row={st=st}
+    row.l,row.r=pose(4,1e8)
+    if not row.l then return true end
+    if deck~="" then
+        row.l,row.r=pose(13,10000)
+        if not row.l then return true end
+    end
+    if msg[19] then
+        row.fork,row.tilt=pose(19,1500)
+        local p,h,r=read(25,3,360)
+        if not p or not row.fork then return true end
+        row.steer=Rot(p,h,r)
+    end
+    if rem and st<=rem.st then return true end
+    if not rem or rem.deck~=deck or st-rem.st>1 then
+        rem={slot=slot,deck=deck,buf={},offset=t-st}
+        log("vehicle %s seat %d deck %s",key,slot,deck)
+    end
+    rem.offset=math.min(rem.offset+.0001,t-st)
+    rem.at,rem.st,rem.seq,rem.drives=t,st,seq,drives
+    rem.buf[#rem.buf+1]=row
+    while #rem.buf>20 do table.remove(rem.buf,1) end
+    peerDrives[key]=drives and t or nil
+    owner[key],sent[key],remote[key]="peer",nil,rem
     return true
 end
 

@@ -64,6 +64,7 @@ local function dispatch(id,m)
         world.props.depart(id)
         world.boat.releaseSlot(id)
         world.power.depart(id)
+        world.vehicles.depart(id)
         world.boxes.releaseSlot(id)
         world.build.releaseSlot(id)
     end
@@ -136,10 +137,11 @@ function S.start(profile,role,printer)
     w.swarms.peers=crew.peers
     recovery.init(log,pc)
     w.props.ignoreActor=w.boxes.skip
-    for _,name in ipairs({"npc","props","vehicles","power"}) do
+    for _,name in ipairs({"npc","props","vehicles"}) do
         w.boat.addFrame(function() run(name.." frame",w[name].frame) end)
     end
     w.boat.addFrame(function() run("crew frame",crew.frame) end)
+    w.boat.addFrame(function() run("power frame",w.power.frame) end)
     if host then
         require("lifetime").key(Key.F8,function() nextSave=0 end)
     end
@@ -189,7 +191,7 @@ function S.tick()
     run("doors",w.doors.flush)
     for _,name in ipairs({"props","boat","build"}) do run(name.." hooks",w[name].arm) end
     for i,name in ipairs(ordered) do
-        if name~="doors" and (name=="boat" or name=="props" or name=="power" or name=="drops" or i%3==step%3) then
+        if name~="doors" and (name=="boat" or name=="props" or name=="power" or name=="vehicles" or name=="drops" or i%3==step%3) then
             run(name,w[name].tick,now())
         end
     end

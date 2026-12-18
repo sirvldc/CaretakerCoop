@@ -1,0 +1,104 @@
+local power,gen=require("power"),require("generator")
+local t=1
+local function yes() return true end
+local function at(x) return {X=x,Y=0,Z=0} end
+local function point(x)
+    return {IsValid=yes,GetAddress=function()return x end,K2_GetComponentLocation=function()return at(x) end}
+end
+local s,e=point(10),point(510)
+local lead=point(42)
+local lib={MakeRotFromZ=function(_,delta) return delta end,
+    TransformLocation=function(_,b,p) return at(b+p.X) end,
+    GetCableFromSocket=function(_,p)return p.lead end}
+function StaticFindObject(path)
+    if path:find("Library") then return lib end
+    return {IsValid=yes,name=path}
+end
+function FName(s)return s end
+function Rot(p,y,r)return {Pitch=p,Yaw=y,Roll=r} end
+for _,p in ipairs({s,e}) do
+    function p:GetConnectedSocket()return self.other end
+    function p:IsSocketConnectedOrHasCable()return self.other or self.lead end
+    function p:IsValidConnection()return true end
+    function p:SetCableConnection(other,side)
+        assert(self.lead==lead and not other.lead and side==(self==s and 2 or 1))
+        other.lead=lead
+    end
+    function p:EstablishConnection(other)self.other,other.other=other,self end
+end
+s.lead=lead
+e.lead=point(45)
+assert(not power.completeMount(lead,s,e,false) and not s.other)
+e.lead=nil
+assert(power.completeMount(lead,s,e,false))
+assert(s.other==e and e.other==s)
+s.other,e.other=nil,nil
+s.lead,e.lead=nil,lead
+assert(power.completeMount(lead,s,e,true))
+s.other,e.other=nil,nil
+s.MountedCable={Get=function() return point(77) end}
+assert(not power.completeMount(lead,s,e,true))
+s.MountedCable=nil
+
+local count,destroyed=0,0
+local owner=point(5)
+function owner:AddComponentByClass(c)
+    assert(c.name:find("StaticMeshComponent"))
+    count=count+1
+    return {IsValid=yes,SetVisibility=function(self,v)self.visible=v end,
+        SetGenerateOverlapEvents=function(_,v)assert(not v) end,
+        SetCollisionEnabled=function(_,v)assert(v==0) end,
+        SetStaticMesh=function(_,mesh)assert(mesh.name:find("Cylinder") or mesh.name:find("Electric_Socket_Free")) end,
+        SetMaterial=function(self,i,mat)self.material=mat.name end,SetHiddenInGame=function()end,
+        K2_SetWorldLocationAndRotation=function(self,at,delta)self.center,self.delta=at.X,delta.X end,
+        SetWorldScale3D=function(self,v)self.size=v.Z*100 end,
+        K2_DestroyComponent=function(self)assert(not self.visible)destroyed=destroyed+1 end}
+end
+function s:GetOwner()return owner end
+function e:GetOwner()return owner end
+local net={sender=3}
+local function now()return t end
+local function noop()end
+power.init(net,noop,noop,now,{findById=noop})
+gen.init(power,net,noop,now,false)
+local deck=point(6)
+local dz=100
+function deck:GetTransform()return dz end
+package.loaded.boat={find=function()return deck end}
+local bot=point(8)
+bot.AddComponentByClass=owner.AddComponentByClass
+bot.Mesh={IsValid=yes,DoesSocketExist=yes,GetSocketLocation=function()return at(230) end}
+function bot:K2_GetActorLocation() return at(-500) end
+require("crew").peers[3]={actor=bot}
+local fixed="i123#VoyageModuleSocketView"
+local dock="i567#VoyageModuleSocketViewInput"
+power.findSocket=function(k) if k==fixed then return s elseif k==dock then return e end end
+local key="ih-29"
+local function receive(n,state,tip)
+    power.lineMessage({"cline",n,key,state,"ship",1,0,0,tip,0,0,fixed,"-","wire"})
+    local row=power.lines["3|"..key]
+    if row then power.drawLine(row) return row.span end
+end
+local c=receive(6,"handB",50)
+assert(c.material:find("Electric") and c.center==120 and c.delta==220 and c.visible)
+local held=power.lines["3|"..key]
+assert(held.plug.center==230 and held.tail.span.size==23)
+assert(receive(7,"ground",150)==c)
+assert(c.center==130 and c.size==240 and held.plug.center==250 and not held.tail)
+dz=300
+assert(receive(5,"handB",30)==c and c.center==230 and math.abs(c.size-440)<1e-6)
+receive(8,"end")
+assert(count==3 and destroyed==3)
+power.resolve=function()return lead end -- actor present but retracted
+power.lineMessage({"cline",10,key,"moor",fixed,dock})
+power.refreshMoor()
+assert(power.moorViews["3|"..key].span.material:find("AnchorCable"))
+receive(11,"end")
+assert(destroyed==4 and not next(power.moorViews))
+power.pairView(3,key,fixed,dock)
+power.refreshMoor()
+assert(power.pairsPending[key].span.material:find("Electric"))
+receive(12,"handB",1)
+assert(not power.pairsPending[key] and destroyed==5)
+power.depart(3)
+assert(count==destroyed)

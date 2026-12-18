@@ -1,20 +1,21 @@
-# CaretakerCoop 0.4.14
+# CaretakerCoop 0.4.15
 
-**Updating from 0.4.2 or newer?** Close Voyage and reopen the launcher on each PC. Confirm everyone sees **0.4.14** before hosting or joining.
+**Updating from 0.4.2 or newer?** Close Voyage and reopen the launcher on each PC. Confirm everyone sees **0.4.15** before hosting or joining.
 
-[**Download the Windows launcher**](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.14/CaretakerCoop-Windows-x64.exe) · [Release files and checksums](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.14) · [Report a bug](https://github.com/sirvldc/CaretakerCoop/issues)
+[**Download the Windows launcher**](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.15/CaretakerCoop-Windows-x64.exe) · [Release files and checksums](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.15) · [Report a bug](https://github.com/sirvldc/CaretakerCoop/issues)
 
 Play with up to three friends online or on a trusted LAN. The launcher includes the Rust networking bridge, Lua mod and UE4SS. No Python, Rust or separate mod loader installation is required. This experimental Windows executable has no Authenticode certificate. Keep your security protections enabled and use a disposable world.
 
 **Experimental four-seat build for The Last Caretaker on Windows x64.** This unofficial mod targets Steam app 1783560, build 27464364, Unreal Engine 5.8. The launcher checks the Steam build before installation. Read [the test record](TESTING.md) before trusting a world to this build. A full multi-PC playthrough is still outstanding.
 
-## Playing together on 0.4.14
+## Playing together on 0.4.15
 
-Use 0.4.14 on every PC. The bridge combines queued frames into fewer writes while keeping each message authenticated and ordered. Smaller background save packets leave more room for live traffic.
+Use the official 0.4.15 build on every PC. Its public games appear separately from older versions and the standalone preview. If you tried the preview, open the official launcher to get updates again.
 
-A rejected wave sample no longer extends a driver's control of the helm. Unfinished cable operations from disconnected players are discarded. The host checks exhausted enemy spawners near every teammate. Crate withdrawals keep their pending correction through a long pause.
-
-A single implausible heading change no longer turns the deck. Boat prediction resets at anchor changes and helm timeouts. Reconnecting a cable discards older direction and shape messages. Damage events are deduplicated per player. Crate withdrawals keep the latest host count and carry any shortage in the receipt, so a delayed correction cannot remove the same items twice.
+- Loose electrical leads now show a plug at the teammate's hand. Dropped ends use deck coordinates when they land aboard. Reconnecting a mounted lead updates both its missing plug and the socket connection.
+- Mooring lines and cable previews follow their endpoints without adding another physics constraint. Straight replacement segments can pass through obstacles.
+- A climber who drifts away from the name marker switches to a fallback climbing animation.
+- Remote forklifts follow the deck, show the driver at the controls and send fork and steering movement. Collision is disabled on the remote copy while driven. Loaded forklifts in waves still need testing on two PCs.
 
 Some summoned enemies still lack combat health. The actual appearance of a cable, climbing hands and torch brightness can vary between players.
 
@@ -43,7 +44,7 @@ Reopen the launcher on every PC before joining. **Launchers from 0.4.2 through 0
 
 ## Automatic updates
 
-**Using 0.4.1 or earlier?** Download the 0.4.14 launcher above and run it once. Keep opening that EXE or the extracted portable launcher. Both official builds check this project's GitHub releases at startup, including prereleases with a signed update manifest. No GitHub login is needed. The version shown in the launcher is the version actually running.
+**Using 0.4.1 or earlier?** Download the 0.4.15 launcher above and run it once. Keep opening that EXE or the extracted portable launcher. Both official builds check this project's GitHub releases at startup, including prereleases with a signed update manifest. No GitHub login is needed. The version shown in the launcher is the version actually running.
 
 When an update is available, the launcher downloads it, verifies its signature and SHA-256 digest, runs a local self-test and opens the new version automatically. Active games and networking workers never start the updater. If the check or download fails, the launcher uses the last verified local copy or the original installation. Try again by reopening the launcher.
 

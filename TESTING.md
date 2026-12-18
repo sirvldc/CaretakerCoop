@@ -24,6 +24,17 @@ Place the distribution's `ue.zip` next to `launcher.py` for offline loader tests
 
 The ordinary build is for developers. See [EPIC.md](EPIC.md) for the distribution build and opt-in online commands.
 
+## Synchronization tests for 0.4.16
+
+Two Steam guest runs on build 27464364 used a scripted LAN host, a copied checkpoint, and a temporary observation hook. The second run used the release gameplay scripts. The harness backed up the original save files, verified their hashes after each run and restored the previous Steam scripts. Private world data and diagnostics stay out of the distribution.
+
+- Replay one loose data lead at the bot healing station and one at the checkpoint. The guest resolved both sockets and created both spans. The second run changed the tips from held to dropped. The station-side fixture checked the socket and visual component, without testing a completed data circuit. Two unplug, drop and replug cycles per run on an existing electrical lead restored the native connected flag, matching cable identity and mutual socket links.
+- Send two mooring IDs for one pair of cleats in a single batch. Only the replacement span appeared in the trace. The owner simulates tension. A second constraint on the observer would risk moving the hull.
+- Send an eight-second climb with synthetic transforms, omit the first 250 ms of transforms and interrupt the climb flag for 220 ms halfway through. The guest reported one entry and one exit. In the second run the pelvis reached 86.6 cm of drift, then the traversal fallback held the offset at 7.4 cm across eight samples. Each reported an enabled mesh. Screen visibility, hand placement on real rungs and the brief initial transition still need a live visual check.
+- Send eight nearby organic and waste drops twice each in one burst. Each run linked eight unique local actors with no timeout. The forklift driver layer linked and collision switched off while occupied and back on at exit.
+- The four-seat LAN suite exercised simultaneous withdrawals, construction and sailing. The migration tests passed planned handoff, unexpected host loss and backup retirement. Loopback timing excludes the game and Epic relay.
+- For a two-PC check, compare inventory counts on both PCs before and after removing a shared checkpoint lead, then repeat with a newly laid lead. Verify power and data flow after reconnecting, drop a lead on a moving deck, and compare mooring tension and forklift motion in waves. These checks are still open.
+
 ## Synchronization tests for 0.4.15
 
 On Steam build 27464364, six separate runs used a real guest and a scripted host with a copied checkpoint. After each run, the test restored the installed scripts and verified the original save hashes. The official 0.4.15 release uses the same gameplay scripts as the final preview. Its public lobby list is separate from the preview and earlier versions.

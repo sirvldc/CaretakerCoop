@@ -59,7 +59,7 @@ function e:GetOwner()return owner end
 local net={sender=3}
 local function now()return t end
 local function noop()end
-power.init(net,noop,noop,now,{findById=noop})
+power.init(net,noop,function() return {Pawn={GetComponentByClass=noop}} end,now,{findById=noop,slotTag="g"})
 gen.init(power,net,noop,now,false)
 local deck=point(6)
 local dz=100
@@ -102,3 +102,45 @@ receive(12,"handB",1)
 assert(not power.pairsPending[key] and destroyed==5)
 power.depart(3)
 assert(count==destroyed)
+
+-- A reissued rope id must retire the old view on this cleat.
+power.lineMessage({"cline",20,"old","moor",fixed,dock})
+power.refreshMoor()
+power.lineMessage({"cline",21,"new","moor",fixed,dock})
+power.refreshMoor()
+assert(not power.moorViews["3|old"] and power.moorViews["3|new"].span)
+power.lineMessage({"cline",22,"old","end"})
+assert(power.moorViews["3|new"].span)
+power.depart(3)
+assert(count==destroyed)
+
+assert(power.wired("/Game/Blueprints/Cables/BP_ModuleCable_Data.BP_ModuleCable_Data_C"))
+assert(not power.wired("/Game/Blueprints/Cables/BP_ModuleCable_Mooring.BP_ModuleCable_Mooring_C"))
+assert(not power.transferLead("i-123",{}))
+assert(not power.transferLead("ig-123",{bIntegratedCable=true}))
+assert(power.transferLead("ig-123",{}))
+assert(not power.transferLead("ih-123",{}))
+s.lead,e.lead,s.other,e.other=nil,nil,nil,nil
+function s:BreakConnection()s.other,e.other=nil,nil end
+assert(power.linkSockets(key,fixed,dock,3))
+receive(33,"handB",50)
+assert(not s.other and not e.other and not power.direct[key])
+power.depart(3)
+assert(count==destroyed)
+
+-- An unconfirmed pair may have two valid sockets but no actual link.
+power.pairView(3,key,fixed,dock)
+power.refreshMoor()
+assert(power.pairsPending[key].span)
+t=t+16
+power.refreshMoor()
+assert(not power.pairsPending[key] and count==destroyed)
+
+-- A release and a new connection can occur during one sampling interval.
+local packets={}
+function net.send(...) packets[#packets+1]={...} end
+local rope={bMooringCable=true,SphereA=s,SphereB=e}
+power.outLines[key]={state="handB",a=fixed,b="-"}
+assert(power.trackLine(rope,key,fixed,dock))
+power.sendMoor(rope,key,fixed,dock)
+assert(#packets==1 and packets[1][3]=="moor")

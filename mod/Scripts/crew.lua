@@ -141,7 +141,7 @@ function M.receive(id,m)
         if stamp and stamp>=0 and stamp<1e8 then
             local offset=t-stamp
             if not p.stamp or stamp<p.stamp or stamp-p.stamp>1 or math.abs(offset-p.offset)>1 then
-                p.offset,p.shown,p.playhead=offset,nil,nil
+                p.offset,p.shown,p.playhead,p.climb=offset,nil,nil,nil
                 h={} p.history=h
             end
             p.offset=math.min(offset,p.offset+.0001)
@@ -238,13 +238,37 @@ function M.light(p,loc,yaw)
         log("torch: seat %d visible=%s intensity=%.0f",p.id,tostring(c:IsVisible()),c.Intensity)
     end
 end
+-- Hold the latest usable pose across short gaps in the sender's ladder
+-- flags. Do not edit the interpolation history or hold a seat transition.
+function M.climbSample(p,q,t,riding)
+    local last=p.climb
+    if riding or q.paused or q.water then
+        p.climb=nil
+        return q
+    end
+    if last and (t-last.t>.28 or q.deck~=last.deck
+        or (q.x-last.x)^2+(q.y-last.y)^2+(q.z-last.z)^2>120^2) then
+        p.climb=nil
+        last=nil
+    end
+    if q.ladder and q.frames then
+        p.climb={t=t,frames=q.frames,motion=q.motion,x=q.x,y=q.y,z=q.z,deck=q.deck}
+    elseif last then
+        local out={}
+        for k,v in pairs(q) do out[k]=v end
+        out.ladder,out.frames,out.motion=true,last.frames,last.motion
+        return out
+    end
+    return q
+end
 local function place(p,t)
     local delay=math.min(.112,.052+(p.jitter or 0)*.00075)
     p.playhead=math.max(p.playhead or -math.huge,t-(p.offset or 0)-delay)
     local q=M.sample(p.history,p.playhead)
+    local driver=vehicles.driver(p.id)
+    q=M.climbSample(p,q,t,driver~=nil)
     local shown=M.smooth(p,q,t)
     local loc,rot={X=shown.x,Y=shown.y,Z=shown.z},Rot(0,shown.yaw,0)
-    local driver=vehicles.driver(p.id)
     if driver and valid(driver.CharacterLocation) then
         loc=driver.CharacterLocation:K2_GetComponentLocation()
         rot=driver.CharacterLocation:K2_GetComponentRotation()
@@ -295,6 +319,10 @@ local function place(p,t)
         p.anim.stamped(state)
     end
     p.anim.applyPawn(p.actor,q.paused and {fwd=0,right=0,up=0} or nil,delay,q.ladder and not fallback and not riding)
+    if q.ladder and t>=(p.climbLog or 0) then
+        p.climbLog=t+.5
+        log("ladder seat %d visible=%s fallback=%s frames=%s",p.id,tostring(p.actor.Mesh:IsVisible()),tostring(fallback),tostring(q.frames~=nil))
+    end
 end
 -- Unreal stops based movement during Escape while the host still sails.
 -- Apply the saved deck offset to the actual pawn, never the menu camera,

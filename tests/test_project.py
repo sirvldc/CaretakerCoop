@@ -277,6 +277,24 @@ class Gameplay(unittest.TestCase):
     def test_swarm_death_confirmation_and_reuse(self):
         self.lua.execute((ROOT / "tests/swarm_sync.lua").read_text())
 
+    def test_nearby_peer_drops(self):
+        self.lua.execute("""
+            local drops=require("drops")
+            local function at(x) return {X=x,Y=0,Z=0} end
+            local a={item="waste",loc=at(10)}
+            local b={item="waste",loc=at(20)}
+            local c={item="organic",loc=at(20)}
+            local pending={a,b,c}
+            assert(drops.matchDrop(pending,nil,"waste",at(21))==2)
+            assert(drops.matchDrop(pending,nil,"organic",at(10))==3)
+            assert(not drops.matchDrop(pending,nil,"waste",at(999)))
+            a.entry={}
+            assert(drops.matchDrop(pending,a,"waste",at(999))==1)
+            assert(drops.matchDrop(pending,nil,"waste",at(10))==2)
+            assert(not drops.matchDrop(pending,a,"organic",at(10)))
+            assert(not drops.matchDrop({b,c},a,"waste",at(20)))
+        """)
+
     def test_line_rendering(self):
         self.lua.execute((ROOT / "tests/line_render.lua").read_text())
 

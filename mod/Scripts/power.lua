@@ -884,7 +884,7 @@ function M.linkSockets(key,a,b,sender)
     x:EstablishConnection(y,1)
     if not M.directPair(x,y) then return false end
     M.direct[key]={a=a,b=b,owner=sender,first=x:GetAddress(),second=y:GetAddress()}
-    log("cable: confirmed direct electrical pair %s",key)
+    log("cable: confirmed direct socket pair %s",key)
     return true
 end
 
@@ -1226,8 +1226,16 @@ end
 -- full length (destroying the actor or StartCableReelIn refunded nothing).
 -- The refund is then taken out of the inventory that grew and sent to the
 -- player who removed it.
-local function giveAway(cable, key)
-    local recipient = net.sender
+-- A shared checkpoint lead already exists on the remover's PC. Their
+-- native pickup owns that inventory change. Only transfer inventory when
+-- the peer removed a replica of a run laid here during this session.
+function M.transferLead(key,cable)
+    return props.slotTag and key:sub(1,2)=="i"..props.slotTag
+        and not cable.bIntegratedCable and not cable.bMooringCable
+end
+local function giveAway(cable, key, sender)
+    local recipient = sender or net.sender
+    if not recipient or (givenAway[key] or 0)>now() then return end
     givenAway[key] = now() + 5
     local utils = StaticFindObject("/Script/Voyage.Default__VoyageInventoryUtils")
     local okI, item = pcall(function() return utils:FindItemForActor(cable) end)
@@ -1310,6 +1318,10 @@ props_goneHook = function(owner, id)
     local pc = owner:GetComponentByClass(StaticFindObject(PERSIST_CLASS))
     local localId = pc and pc:IsValid() and tostring(pc.PersistentUniqueId)
     if localId and copies[localId] then return false end
+    if M.isWire(owner) and not M.transferLead("i"..id,owner) then
+        log("cable: mirror removal without inventory transfer i%s",id)
+        return false -- normal persistent removal and echo suppression
+    end
     if localId then props.suppressGone(localId) end
     giveAway(owner, "i" .. id)
     return true
@@ -1356,10 +1368,17 @@ function M.completeMount(c,x,y,missingA)
     x:EstablishConnection(y,1)
     return valid(x) and valid(y) and mutual()
 end
+function M.wired(class)
+    return class and (class:match("%.BP_ModuleCable_Electric_C$") or class:match("%.BP_ModuleCable_Data_C$"))~=nil
+end
+function M.isWire(cable)
+    local name=className(cable)
+    return name=="BP_ModuleCable_Electric_C" or name=="BP_ModuleCable_Data_C"
+end
 function M.keepMount(cable,hereA,hereB,a,b)
     if cable.bMooringCable then return false end
     if cable.bIntegratedCable then return true end
-    if className(cable)~="BP_ModuleCable_Electric_C" then return false end
+    if not M.isWire(cable) then return false end
     return hereA~="-" and hereA==a or hereB~="-" and hereB==b
 end
 local function applyCable(cable, key, sockA, sockB, class, maxLen, len)
@@ -1448,7 +1467,12 @@ local function applyCable(cable, key, sockA, sockB, class, maxLen, len)
             -- game removes at once). Its removal here is sent: a copy knocked
             -- out of a socket by another cable stayed hanging in their game
             -- (2026-11-24).
-            giveAway(cable, key)
+            if not M.isWire(cable) or M.transferLead(key,cable) then
+                giveAway(cable,key,looseInfo[key] and looseInfo[key].sender)
+            else
+                if localId then props.suppressGone(tostring(localId)) end
+                require("persist").destroy(cable)
+            end
         end
         return
     end
@@ -1511,7 +1535,7 @@ local function applyCable(cable, key, sockA, sockB, class, maxLen, len)
     end
     local actualA,actualB=plugsOf(cable)
     if mounted and (actualA=="-")~=(actualB=="-") and sockA~="-" and sockB~="-"
-        and className(cable)=="BP_ModuleCable_Electric_C" then
+        and M.isWire(cable) then
         local x,y=findSocket(sockA),findSocket(sockB)
         if M.completeMount(cable,x,y,actualA=="-") then
             log("cable %s: verified both socket links after replug",key)
@@ -1520,7 +1544,7 @@ local function applyCable(cable, key, sockA, sockB, class, maxLen, len)
         end
     end
     if not cable:IsValid() then retries[key]=nil return end
-    if actualA=="-" and actualB=="-" and className(cable)=="BP_ModuleCable_Electric_C"
+    if actualA=="-" and actualB=="-" and M.isWire(cable)
         and M.linkSockets(key,sockA,sockB,(loose and loose.sender) or net.sender) then
         retries[key],follow[key]=nil,nil
         if not mounted and copies[tostring(localId)] then
@@ -1833,6 +1857,8 @@ local function handleCable(msg)
     if msg.origin and sockA~="-" and sockB~="-" and not body and M.advanceLead(msg.origin,key,msg[2],"preview") then
         M.clearLine(msg.origin.."|"..key)
     end
+    if msg.origin and M.wired(class) and sockA~="-" and sockB~="-"
+        and M.lines[msg.origin.."|"..key] and not M.advanceLead(msg.origin,key,msg[2],"preview") then return end
     local direct=M.direct[key]
     if direct then
         local sa,sb=findSocket(direct.a),findSocket(direct.b)
@@ -1841,6 +1867,7 @@ local function handleCable(msg)
         M.clearDirect(key,true)
     end
     if class and class:match("%.BP_ModuleCable_Mooring_C$") then
+        if msg.origin and not M.advanceLead(msg.origin,key,msg[2],"preview") then return end
         if M.moorLine(msg.origin,key,sockA,sockB) then
             deferred[key],retries[key],missingSince[key]=nil,nil,nil
             return
@@ -1866,7 +1893,7 @@ local function handleCable(msg)
         if sockA=="-" or sockB=="-" then
             M.pairView(msg.origin,key)
             M.previewLoose(msg,sockA,sockB,looseInfo[key])
-        elseif class and class:match("%.BP_ModuleCable_Electric_C$") then
+        elseif M.wired(class) then
             M.pairView(msg.origin,key,sockA,sockB)
         end
     end
@@ -1884,11 +1911,11 @@ local function handleCable(msg)
     end
     missingSince[key] = nil
     local cable = resolve(key)
-    -- New remote electrical leads have no native cable in this world.
+    -- New remote electrical and data leads have no native cable in this world.
     -- Bind the real sockets directly and draw a non-colliding span. Never
     -- summon a second physics cable, even if an endpoint is streaming in.
     if not cable and class and class:match("%.BP_ModuleCable_Mooring_C$") then return end
-    if not cable and class and class:match("%.BP_ModuleCable_Electric_C$") then
+    if not cable and M.wired(class) then
         if sockA=="-" or sockB=="-" then
             return
         end
@@ -1899,7 +1926,10 @@ local function handleCable(msg)
         msg.tries=(msg.tries or 0)+1
         if msg.tries<=6 then
             limited[key]={msg=msg,at=now()+.5,quiet=true}
-        else log("cable: skipped unavailable or occupied sockets %s",key) end
+        else
+            M.pairView(msg.origin,key)
+            log("cable: skipped unavailable or occupied sockets %s",key)
+        end
         return
     end
     if cable then
@@ -2673,11 +2703,19 @@ function M.moorLine(sender,key,a,b)
         return #k<=512 and (k:find("MooringCable_Socket_",1,true) or k:match("^i[hgjk]?%-?%d+#[%w_]+$"))
     end
     if not mooring(a) or not mooring(b) or a==b then return false end
+    -- Only one rope can occupy a cleat. A new persistent id may take
+    -- over before the previous id's end message arrives.
+    for other,r in pairs(M.moorViews) do
+        if other~=id and r.sender==sender and (r.a==a or r.b==a or r.a==b or r.b==b) then
+            require("generator").clear(r)
+            M.moorViews[other]=nil
+        end
+    end
     if not row then
         local n=0
         for _,r in pairs(M.moorViews) do if r.sender==sender then n=n+1 end end
         if n>=8 then return true end
-        row={sender=sender}
+        row={sender=sender,key=key}
         M.moorViews[id]=row
     end
     if a~=row.a or b~=row.b then
@@ -2733,12 +2771,16 @@ function M.refreshMoor()
     for key,r in pairs(M.pairsPending) do
         if now()>=(r.due or 0) then
             r.due=now()+.5
-            if M.direct[key] or M.nativeLine(M.resolve(key),r.a,r.b) then
+            if M.direct[key] or now()-r.t>15 or M.nativeLine(M.resolve(key),r.a,r.b) then
                 M.pairView(r.sender,key)
             else
                 local a,b=M.findSocket(r.a),M.findSocket(r.b)
                 if a and a:IsValid() and b and b:IsValid() then
-                    r.t=now()
+                    -- Keep a confirmed native pair while its mesh is hidden.
+                    -- An unconfirmed request must never leave a permanent span.
+                    local x,y=a:GetConnectedSocket(),b:GetConnectedSocket()
+                    if x and y and x:IsValid() and y:IsValid() and x:GetAddress()==b:GetAddress()
+                        and y:GetAddress()==a:GetAddress() then r.t=now() end
                     require("generator").span(r,a,b,key)
                 else
                     require("generator").clear(r)
@@ -2757,7 +2799,7 @@ function M.refreshMoor()
         end
     end
     for id,row in pairs(M.moorViews) do
-        if now()-row.t>8 then
+        if now()-row.t>8 or (now()>=(row.due or 0) and M.nativeLine(M.resolve(row.key),row.a,row.b)) then
             require("generator").clear(row)
             M.moorViews[id]=nil
         elseif now()>=(row.due or 0) then
@@ -2808,7 +2850,12 @@ function M.trackLine(c,key,a,b)
         for id,row in pairs(M.lines) do if row.key==key then M.clearLine(id) end end
     end
     if state=="end" then
-        net.send("cline",key,"end")
+        if c.bMooringCable then
+            -- Do not end a span just announced on the very same poll.
+            M.moorSent[key]=nil
+        else
+            net.send("cline",key,"end")
+        end
         M.outLines[key]=nil
         return true
     end
@@ -2903,7 +2950,7 @@ function M.clearLine(id)
 end
 function M.previewLoose(msg,a,b,loose)
     if not msg.origin or not loose or (a=="-")==(b=="-")
-        or not ((msg[4] or ""):match("%.BP_ModuleCable_Electric_C$") or
+        or not (M.wired(msg[4]) or
             (msg[4] or ""):match("%.BP_ModuleCable_Mooring_C$")) then return false end
     local fixed=a=="-" and b or a
     if fixed:sub(1,1)=="@" then return false end
@@ -2937,6 +2984,7 @@ function M.lineMessage(m,origin)
     if not key or #key>512 or not sender then return end
     local id=sender.."|"..key
     if state=="moor" or state=="end" then
+        if state=="moor" and (not m[5] or not m[6] or m[5]==m[6]) then return end
         if not origin and not M.advanceLead(sender,key,m[2],"visual") then return end
         if follow[key] and follow[key].sender==sender then follow[key]=nil end
         M.clearLine(id)
@@ -2961,6 +3009,8 @@ function M.lineMessage(m,origin)
             if follow[key] and follow[key].sender==sender then follow[key]=nil end
         end
     end
+    local pair=M.direct[key]
+    if pair and pair.owner==sender then M.clearDirect(key,true) end
     M.pairView(sender,key)
     if M.moorViews[id] then M.moorLine(sender,key,"-","-") end
     if state~="ground" and M.outLines[key] and M.outLines[key].state=="ground" then M.outLines[key]=nil end

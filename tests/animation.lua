@@ -59,3 +59,20 @@ function actor.Mesh:DoesSocketExist(n)return n=="pelvis" end
 function actor.Mesh:GetSocketLocation()return {X=5,Y=4,Z=80}end
 assert(copy.guardClimb(actor,true,frames),"detached ladder mesh")
 assert(not copy.guardClimb(actor,false,nil))
+
+-- A missing first sample should recover without a new climb.
+function actor.Mesh:GetSocketLocation()return {X=5,Y=4,Z=5}end
+assert(copy.guardClimb(actor,true,nil))
+assert(not copy.guardClimb(actor,true,frames))
+local rider={}
+local on={x=0,y=0,z=10,ladder=true,frames=frames,deck="h",motion=b}
+local gap={x=0,y=0,z=13,ladder=false,deck="h"}
+assert(crew.climbSample(rider,on,1,false)==on)
+assert(crew.climbSample(rider,gap,1.261,false).frames==frames and not gap.ladder)
+assert(crew.climbSample(rider,gap,1.3,false)==gap)
+for _,mode in ipairs({"riding","water","paused","jump","other"}) do
+    crew.climbSample(rider,on,2,false)
+    local q={x=0,y=0,z=mode=="jump" and 200 or 0,deck=mode=="other" and "b" or "h"}
+    q[mode]=true
+    assert(not crew.climbSample(rider,q,2.1,mode=="riding").ladder)
+end

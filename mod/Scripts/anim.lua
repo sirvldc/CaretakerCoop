@@ -348,7 +348,17 @@ function M.guardClimb(puppet,climbing,frames)
         return false
     end
     local mesh=puppet.Mesh
-    if not frames then detached=true end
+    if detached=="waiting" and frames then
+        -- A missing first sample should not disable the rig for a whole climb.
+        if climbAnim then
+            local ai=mesh:GetAnimInstance()
+            pcall(function() ai:Montage_Stop(.12,climbAnim) end)
+            climbAnim=nil
+        end
+        detached=nil
+    elseif not frames and not detached then
+        detached="waiting"
+    end
     if not detached and mesh:DoesSocketExist(FName("pelvis")) then
         local l,p=puppet:K2_GetActorLocation(),mesh:GetSocketLocation(FName("pelvis"))
         local d=(p.X-l.X)^2+(p.Y-l.Y)^2+(p.Z-l.Z)^2
@@ -370,7 +380,7 @@ function M.guardClimb(puppet,climbing,frames)
             end
         end
     end
-    return detached
+    return not not detached
 end
 function M.applyPawn(puppet, vel, delay, climbing)
     local ai = puppet.Mesh:GetAnimInstance()

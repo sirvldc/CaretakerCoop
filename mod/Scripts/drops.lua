@@ -48,6 +48,7 @@ end
 local net, log, localPC, now, props
 local worldSince
 local queue = {}            -- actors that began play, checked on the next tick
+local spawning
 local pendingPeer = {}      -- spawns requested by the peer, waiting for their actor
 local following = {}        -- own drops whose landing is streamed: { comp, id, untilT }
 
@@ -130,6 +131,20 @@ local function onBeginPlay(ctx)
         module = true
     end
     local entry = { path = pathOf(actor), module = module, actor = actor }
+    -- SpawnActorsForItems can call BeginPlay synchronously. Keep this
+    -- provenance even if a later drop is examined first or the hull moves.
+    if spawning then
+        if not spawning.entry then
+            spawning.entry=entry
+            entry.request=spawning
+        else
+            -- Nested actors make provenance ambiguous. Match by item below.
+            spawning.entry.request=nil
+            spawning.ambiguous=true
+        end
+        table.insert(queue,1,entry)
+        return
+    end
     if now() - lastCrafting < 1.5 then
         entry.crafted = now()
         queue[#queue + 1] = entry
@@ -332,9 +347,24 @@ local function boatMoving(b)
 end
 
 -- Returns true when the actor is the copy of a peer drop.
-local function claimForPeer(actor, item, loc)
-    for i, p in ipairs(pendingPeer) do
-        if (not item or p.item == pathOf(item)) and dist(loc, p.loc) < MATCH_RADIUS then
+function M.matchDrop(pending,request,path,loc)
+    local best,radius=nil,MATCH_RADIUS
+    for i,p in ipairs(pending) do
+        if not path or path==p.item then
+            if request==p then return i end
+            if not request and (not p.entry or p.ambiguous) then
+                local d=dist(loc,p.loc)
+                if d<radius then best,radius=i,d end
+            end
+        end
+    end
+    return best
+end
+local function claimForPeer(actor, item, loc, request)
+    local i=M.matchDrop(pendingPeer,request,item and pathOf(item),loc)
+    if i then
+        local p=pendingPeer[i]
+        do
             table.remove(pendingPeer, i)
             local id, pc = saveId(actor)
             -- The boat sailed on between spawn and claim: placed where it was, the
@@ -426,7 +456,7 @@ local function examine(entry)
         entry.crafted = nil
         entry.t = now()
     end
-    if props.dropQuietUntil and os.time() < props.dropQuietUntil then return end
+    if not entry.request and props.dropQuietUntil and os.time() < props.dropQuietUntil then return end
     -- The actor itself, not a lookup by name: a name that no longer exists took
     -- about 40 ms to fail, and a world loaded around a far guest (main.lua
     -- PP.streamTick) queues thousands of loose pieces (bench 2026-12-10).
@@ -434,14 +464,14 @@ local function examine(entry)
     if not (actor and actor:IsValid()) then return end
     entry.t = entry.t or now()
     if not (actor and actor:IsValid() and (entry.module or isDynamic(actor))) then return end
-    if not entry.frozen and farFromEverything(actor:K2_GetActorLocation()) then return end
+    if not entry.request and not entry.frozen and farFromEverything(actor:K2_GetActorLocation()) then return end
     local item = itemOf(actor)
     -- An egg sack spawned for the host's never gets CurrentVisualizeItem, so
     -- it was never linked and the guest removed it as its own (2026-11-17).
     -- Without an item it is matched by place alone.
     if not item then
         if now() - entry.t < 1 then return "retry" end
-        if not claimForPeer(actor, nil, actor:K2_GetActorLocation()) then
+        if not claimForPeer(actor, nil, actor:K2_GetActorLocation(),entry.request) then
             log("släpp utan föremål: %s", actor:GetFullName())
             -- Never sent, so nothing answers: fastened here like any frozen drop.
             if entry.frozen then
@@ -458,7 +488,13 @@ local function examine(entry)
         end)
     end
     local loc = actor:K2_GetActorLocation()
-    if claimForPeer(actor, item, loc) then return end
+    if claimForPeer(actor,item,loc,entry.request) then return end
+    if entry.request then
+        -- A peer-created actor must never be broadcast as a local drop.
+        if now()-entry.request.t<PENDING_TIMEOUT then return "retry" end
+        log("drop: unmatched spawned actor %s for %s",entry.path,entry.request.peerId)
+        return
+    end
     if entry.module then
         local okL, loose = pcall(looseModule, actor, entry.frozen ~= nil)
         -- A module put down from the inventory (the big petrol reserve) stands
@@ -727,6 +763,8 @@ local function spawnForPeer(msg)
     }
     local items = {}
     items[item] = 1
+    local previous,request=spawning,pendingPeer[#pendingPeer]
+    spawning=request
     local ok, err = pcall(function()
         -- Without physics until claimForPeer decides: spawned with it inside the
         -- grinder (the drop often arrives seconds late), copies were shot out, bounced
@@ -734,6 +772,12 @@ local function spawnForPeer(msg)
         StaticFindObject(UTILS):SpawnActorsForItems(localPC():GetWorld(), transform, items,
             { bSimulatePhysics = false, bAwake = true }, 0)
     end)
+    spawning=previous
+    if not ok and not request.entry then
+        for i,p in ipairs(pendingPeer) do
+            if p==request then table.remove(pendingPeer,i) break end
+        end
+    end
     log("släpp från andra: SpawnActorsForItems(%s) -> %s", path, ok and "ok" or tostring(err))
 end
 
@@ -745,6 +789,7 @@ end
 
 -- A new world in the same game run; the hooks stay registered.
 function M.reset()
+    spawning=nil
     loaded, held = false, false
     worldSince, lastCrafting, lastMachineDrop = nil, -100, -100
     queue, pendingPeer, following, waiting, machineQueue = {}, {}, {}, {}, {}

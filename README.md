@@ -1,16 +1,20 @@
-# CaretakerCoop 0.4.16
+# CaretakerCoop 0.4.17
 
-**Updating from 0.4.2 or newer?** Close Voyage and reopen the launcher on each PC. Confirm everyone sees **0.4.16** before hosting or joining.
+**Updating from 0.4.2 or newer?** Close Voyage and reopen the launcher on each PC. Confirm everyone sees **0.4.17** before hosting or joining.
 
-[**Download the Windows launcher**](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.16/CaretakerCoop-Windows-x64.exe) · [Release files and checksums](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.16) · [Report a bug](https://github.com/sirvldc/CaretakerCoop/issues)
+[**Download the Windows launcher**](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.17/CaretakerCoop-Windows-x64.exe) · [Release files and checksums](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.17) · [Report a bug](https://github.com/sirvldc/CaretakerCoop/issues)
 
 Play with up to three friends online or on a trusted LAN. The launcher includes the Rust networking bridge, Lua mod and UE4SS. No Python, Rust or separate mod loader installation is required. This experimental Windows executable has no Authenticode certificate. Keep your security protections enabled and use a disposable world.
 
 **Experimental four-seat build for The Last Caretaker on Windows x64.** This unofficial mod targets Steam app 1783560, build 27464364, Unreal Engine 5.8. The launcher checks the Steam build before installation. Read [the test record](TESTING.md) before trusting a world to this build. A full multi-PC playthrough is still outstanding.
 
-## Playing together on 0.4.16
+## Changes in 0.4.17
 
-Use the official 0.4.16 build on every PC. Its public games appear separately from older versions and the standalone preview. If you tried the preview, open the official launcher to get updates again.
+All players need 0.4.17 for equipment poses, aim, tracer cues, forklift audio and wheel movement, simulated cable sample points and sea-mine effects. Cable previews use up to eight segments. Pickup needs a native loose connector in the receiving world. A preview by itself cannot be grabbed. The host still owns the rope constraint. The visual shot and explosion events do not apply damage.
+
+## Playing together on 0.4.17
+
+Use the official 0.4.17 build on every PC. Its public games appear separately from older versions and the standalone preview. If you tried the preview, open the official launcher to get updates again.
 
 - Loose station data cables use a remote visual while one end is free. Reconnection checks both sockets. A failed request clears its preview. Removing a shared electrical or data lead no longer issues a second inventory grant from the observing PC.
 - Nearby dropped items use the originating spawn request when available, then the closest unclaimed match of the same type.
@@ -46,7 +50,7 @@ Reopen the launcher on every PC before joining. **Launchers from 0.4.2 through 0
 
 ## Automatic updates
 
-**Using 0.4.1 or earlier?** Download the 0.4.16 launcher above and run it once. Keep opening that EXE or the extracted portable launcher. Both official builds check this project's GitHub releases at startup, including prereleases with a signed update manifest. No GitHub login is needed. The version shown in the launcher is the version actually running.
+**Using 0.4.1 or earlier?** Download the 0.4.17 launcher above and run it once. Keep opening that EXE or the extracted portable launcher. Both official builds check this project's GitHub releases at startup, including prereleases with a signed update manifest. No GitHub login is needed. The version shown in the launcher is the version actually running.
 
 When an update is available, the launcher downloads it, verifies its signature and SHA-256 digest, runs a local self-test and opens the new version automatically. Active games and networking workers never start the updater. If the check or download fails, the launcher uses the last verified local copy or the original installation. Try again by reopening the launcher.
 
@@ -75,7 +79,7 @@ Use a trusted private network with TCP 47836 reachable on the host. LAN mode use
 
 ## Save, reconnect and change hosts
 
-- The host requests an initial checkpoint after about 30 seconds in the active session and another every 60 seconds. **F8** requests one sooner. Wait for the checkpoint time to advance and for guests to receive the new copy. Exit the game before closing the launcher. Guest times initially reflect the starting world.
+- The host requests an initial checkpoint after about 30 seconds in the active session and another every five minutes. **F8** requests one sooner and restarts the five-minute timer on success. A host failure can lose changes since the last fully received checkpoint. Wait for the checkpoint time to advance and for guests to receive the new copy. Exit the game before closing the launcher. Guest times initially reflect the starting world.
 - For another session choose **Host → Resume latest**. Confirm that the world ID and timestamp match. Select a specific `CC_Checkpoint.sav` manually if needed. In public mode guests find the game again through Join. In private mode send the new invitation and reuse each player's seat. Selecting a single-player save again creates a new co-op world ID.
 - The Rust bridge retries a broken connection. The same running bridges can replay missed events within a limit of 8,192 messages or 4 MiB per link. If recovery fails, exit and rejoin from the latest checkpoint. A restarted game can lose changes since that checkpoint.
 - Leave **Auto migration** enabled on every PC for automatic recovery. The host launcher shows a backup seat once a guest has received a world copy. If the host exits normally, the backup restarts Voyage as seat 1 and other participating guests reconnect to the successor. Follow the normal mod notice on each launch. Private hosts can copy the rotated invitation for late arrivals. Only LAN mode needs TCP 47836 reachable on the backup PC.

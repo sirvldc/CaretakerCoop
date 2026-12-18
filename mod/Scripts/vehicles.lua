@@ -74,6 +74,65 @@ local function forklift(a)
 end
 local function kml() return StaticFindObject("/Script/Engine.Default__KismetMathLibrary") end
 local wheels={"FrontWheelLeft","FrontWheelRight","RearWheelLeft","RearWheelRight"}
+-- Sample the visible meshes, including suspension and rear steering.
+-- Wheel forces must stay disabled while following another player's hull.
+local rim="SM_Forklift_A_SM_Forklift_A_01_Wheel"
+local sounds={"AudioEmitterEngine","AudioEmitterForkOffset","AudioEmitterForkTilt","AudioEmitterHorn","AudioEmitterPower"}
+local function rig(a,lib,tr)
+    local channels={}
+    for i,name in ipairs(sounds) do
+        local c=a[name]
+        channels[i]=valid(c) and c:IsPlaying() and "1" or "0"
+    end
+    local out={table.concat(channels),string.format("%.2f",a.ThrottleInput or 0)}
+    for _,suffix in ipairs({"","1","2","3"}) do
+        local w=a[rim..suffix]
+        if not valid(w) then return out[1]..","..out[2] end
+        local p=lib:InverseTransformLocation(tr,w:K2_GetComponentLocation())
+        local r=lib:InverseTransformRotation(tr,w:K2_GetComponentRotation())
+        for _,n in ipairs({p.X,p.Y,p.Z,RotP(r),r.Yaw,r.Roll}) do out[#out+1]=string.format("%.1f",n) end
+    end
+    return table.concat(out,",")
+end
+local function readRig(s)
+    if not s or #s>256 then return end
+    local mask,rest=s:match("^([01][01][01][01][01]),(.+)$")
+    if not mask or rest:find(",,",1,true) then return end
+    local ns={}
+    for str in rest:gmatch("[^,]+") do
+        local n=tonumber(str)
+        if not n or n~=n or math.abs(n)>500 then return end
+        ns[#ns+1]=n
+    end
+    if (#ns~=1 and #ns~=25) or math.abs(ns[1])>1 then return end
+    local res={mask=mask,throttle=ns[1]}
+    for j=2,#ns,6 do
+        res[#res+1]={l={X=ns[j],Y=ns[j+1],Z=ns[j+2]},r=Rot(ns[j+3],ns[j+4],ns[j+5])}
+    end
+    return res
+end
+local function audio(f,state)
+    local a=f.actor
+    local mask=state and state.mask or "00000"
+    f.started=f.started or {}
+    for i,name in ipairs(sounds) do
+        local on=mask:sub(i,i)=="1"
+        if not f.mask or on~=(f.mask:sub(i,i)=="1") then
+            pcall(function()
+                local c=a[name]
+                if not valid(c) then return end
+                if on and not c:IsPlaying() then c:Play(0) f.started[i]=true
+                elseif not on and f.started[i] then c:Stop() f.started[i]=nil end
+                if i==1 and f.started[i] then c:SetTriggerParameter(a.EngineStartupAudioTrigger) end
+            end)
+        end
+    end
+    f.mask=mask
+    if state and state.throttle~=f.throttle and mask:sub(1,1)=="1" then
+        f.throttle=state.throttle
+        pcall(function() a.AudioEmitterEngine:SetFloatParameter(a.EngineThrottleAudioParameter,math.abs(state.throttle)) end)
+    elseif mask:sub(1,1)=="0" then f.throttle=nil end
+end
 local function restore(key)
     local f=physicsOff[key]
     physicsOff[key]=nil
@@ -83,6 +142,7 @@ local function restore(key)
         pcall(function() f.actor.InteractiveObject:SetInteractiveState(true) end)
     end
     if f.fork then
+        audio(f,nil)
         pcall(function() f.actor:SetActorEnableCollision(f.collision) end)
         for w,on in pairs(f.wheels) do
             if valid(w) then pcall(function() w.bWheelEnabled=on end) end
@@ -164,6 +224,8 @@ local function send(key, a)
                 mathlib:InverseTransformRotation(tr,a.Fork:K2_GetComponentRotation()))
             local sw=a.SteeringWheel.RelativeRotation
             parts[13],parts[14],parts[15]=f1(RotP(sw)),f1(sw.Yaw),f1(sw.Roll)
+            local ok,data=pcall(rig,a,mathlib,tr)
+            if ok then parts[16]=data end
         end
     end
     local still=0
@@ -257,6 +319,30 @@ local function place(key,rem,a,t)
         a.Fork:K2_SetWorldLocationAndRotation(lib:TransformLocation(a:GetTransform(),point(p.fork,q.fork,k)),
             lib:ComposeRotators(rotation(p.tilt,q.tilt,k),r),false,{},true)
         a.SteeringWheel:K2_SetRelativeRotation(rotation(p.steer,q.steer,k),false,{},true)
+        if p.rig and q.rig and #p.rig==4 and #q.rig==4 then
+            local tr=a:GetTransform()
+            for i=1,4 do
+                local w=a[rim..(i==1 and "" or tostring(i-1))]
+                local m,n=p.rig[i],q.rig[i]
+                if valid(w) then
+                    w:K2_SetWorldLocationAndRotation(lib:TransformLocation(tr,point(m.l,n.l,k)),
+                        lib:ComposeRotators(rotation(m.r,n.r,k),r),false,{},true)
+                end
+            end
+        end
+    end
+    local f=physicsOff[key]
+    if f and f.fork then
+        local state=k<.5 and p or q
+        audio(f,rem.drives and state.rig or nil)
+        if rem.drives and state.rig and t>=(f.nextLog or 0) then
+            f.nextLog=t+2
+            pcall(function()
+                local wheel=a[rim]:K2_GetComponentRotation()
+                log("forklift telemetry %s wheels=%d roll=%.1f pitch=%.1f engine=%s requested=%s",
+                    key,#state.rig,wheel.Roll,wheel.Pitch,tostring(a.AudioEmitterEngine:IsPlaying()),state.rig.mask:sub(1,1))
+            end)
+        end
     end
 end
 function M.frame()
@@ -375,6 +461,7 @@ function M.handle(msg)
         local p,h,r=read(25,3,360)
         if not p or not row.fork then return true end
         row.steer=Rot(p,h,r)
+        row.rig=readRig(msg[28])
     end
     if rem and st<=rem.st then return true end
     if not rem or rem.deck~=deck or st-rem.st>1 then

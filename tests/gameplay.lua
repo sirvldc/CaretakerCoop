@@ -345,6 +345,20 @@ assert(machines.handle({"fabq","3","22","/Game/I.I","2"}))
 assert(jobs==2 and counts==4,"craft mirror should not double spend")
 assert(machines.handle({"fabx","4","22","all","0"}))
 assert(jobs==0 and counts==4)
+do
+    local q,material=fab.QueueItem,9
+    local source=named("extra",{
+        GetAddress=function()return 3 end,GetAllItems=function()return {item} end,
+        GetNumItems=function()return material end,
+        AddItems=function(_,items)material=material+items[item] return items[item] end})
+    fab.CurrentInventories=setmetatable({[1]=inv,[3]=source,[4]=source,
+        GetArrayNum=function()return 4 end},{__index=function()error("expired weak slot")end})
+    fab.QueueItem=function(...) q(...) material=material-3 end
+    assert(machines.handle({"fabq","5","22","/Game/I.I","1"}))
+    assert(jobs==1 and material==9 and counts==4,"stale slot interrupted refund")
+    fab.CurrentInventories,fab.QueueItem=list,q
+    machines.handle({"fabx","6","22","all","0"})
+end
 
 local power=require("power")
 power.init(net,nothing,player,os.clock,props,nothing,false,nothing)

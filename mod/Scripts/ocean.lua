@@ -164,6 +164,7 @@ local function hostScan(baseline)
                 local l, r = x.actor:K2_GetActorLocation(), x.actor:K2_GetActorRotation()
                 props.markOwn(x.id)
                 if x.sack then sentSacks[props.wire(x.id)] = x.actor:GetFullName():match("%S+%s+(%S+)") end
+                require("drops").mineLoot(x.item:GetFullName():match("%S+%s+(%S+)"),l)
                 net.send("drop", props.wire(x.id), x.item:GetFullName():match("%S+%s+(%S+)"), f1(l.X), f1(l.Y), f1(l.Z),
                     f1(RotP(r)), f1(r.Yaw), f1(r.Roll), 1, "w")
                 sent = sent + 1

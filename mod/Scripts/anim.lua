@@ -10,6 +10,73 @@ local net, log
 local gestures,gestureAt,puppetRef,fx=nil,-100,nil,{}
 
 local DIR = "/Game/Characters/Mannequins/Animations/"
+local equipment,equipmentClass,equipmentAddr
+local function graph(scanner)
+    local name=scanner and "ABP_Equipment_ScanTool" or "ABP_Equipment_Base"
+    return DIR..name.."."..name.."_C"
+end
+function M.unpackEquipment(s)
+    if type(s)~="string" or #s>64 then return end
+    local pose,ads,scan,rest=s:match("^([0-6]),([%d%.]+),([01])(.*)$")
+    ads=tonumber(ads)
+    if not ads or ads>1 then return end
+    local row={pose=tonumber(pose),ads=ads,scanner=scan=="1"}
+    if rest~="" then
+        local x,y,z=rest:match("^,([^,]+),([^,]+),([^,]+)$")
+        x,y,z=tonumber(x),tonumber(y),tonumber(z)
+        if not (x and y and z and math.abs(x*x+y*y+z*z-1)<.01) then return end
+        row.shot={X=x,Y=y,Z=z}
+    end
+    return row
+end
+-- Read the values after the local equipment Blueprint has evaluated.
+-- The mannequin alone has no sight alignment, left grip or recoil data.
+local rigInputs={"Pitch","Yaw","DuckAmount","ControlRigAlpha","ControlRigInfluence",
+    "LHandIKMultiplier","ChargeAmount","Right Handed Pose Alpha"}
+local rigTransforms={"IKOffset","RecoilTransform"}
+function M.rig(ai,data)
+    if not data or data=="-" then return end
+    local cls=StaticFindObject(graph(data:sub(1,12):match("^%d,[%d%.]+,1")~=nil))
+    if not cls or not cls:IsValid() then return end
+    local obj=ai:GetLinkedAnimLayerInstanceByClass(cls,true)
+    if not obj or not obj:IsValid() then return end
+    local out={}
+    local function add(v) out[#out+1]=string.format("%.3f",v) end
+    for _,key in ipairs(rigInputs) do add(obj[key] or 0) end
+    local function vec(v) add(v.X) add(v.Y) add(v.Z) end
+    vec(obj.EquipmentOffset)
+    for _,key in ipairs(rigTransforms) do
+        local tr=obj[key]
+        vec(tr.Translation)
+        vec(tr.Rotation)
+        add(tr.Rotation.W)
+    end
+    return table.concat(out,",")
+end
+function M.parseRig(s)
+    if type(s)~="string" or #s>260 then return end
+    local v={}
+    for token in (s..","):gmatch("(.-),") do
+        local n=tonumber(token)
+        local limit=(#v>=2 and #v<8) and 2 or 360
+        if #v>=25 or not n or n~=n or math.abs(n)>limit then return end
+        v[#v+1]=n
+    end
+    if #v~=25 then return end
+    local function vec(i) return {X=v[i],Y=v[i+1],Z=v[i+2]} end
+    local res={EquipmentOffset=vec(9)}
+    for i,k in ipairs(rigInputs) do res[k]=v[i] end
+    for i,key in ipairs(rigTransforms) do
+        local j=12+(i-1)*7
+        local q=vec(j+3)
+        q.W=v[j+6]
+        local n=math.sqrt(q.X^2+q.Y^2+q.Z^2+q.W^2)
+        if math.abs(n-1)>.02 then return end
+        for k,r in pairs(q) do q[k]=r/n end
+        res[key]={Translation=vec(j),Rotation=q,Scale3D={X=1,Y=1,Z=1}}
+    end
+    return res
+end
 local ASSETS = {
     -- The game's seated idle (jet ski); the puppet stood upright in the gyro seat (user 2026-12-01).
     climb="/Game/Animations/UTA/AnimSeq_Traversal_Ladder_Climb_Up_Loop.AnimSeq_Traversal_Ladder_Climb_Up_Loop",
@@ -103,14 +170,20 @@ function M.send(pawn, now)
     local ok,frame=pcall(interact.sample,pawn,ai,now)
     if ok then s.frame=frame
     elseif not M.failed then M.failed=true log("gesture sample: %s",tostring(frame)) end
+    local okGear,data,shot=pcall(require("gear").sampleEquipment,pawn)
+    if okGear then
+        s.equipment=data
+        local good,rig=pcall(M.rig,ai,data)
+        if good then s.rig=rig end
+    elseif not M.equipErr then M.equipErr=true log("equipment pose: %s",tostring(data)) end
     local p = lastSent
-    local changed = not p or p.frame~=s.frame or p.flags ~= s.flags or math.abs(p.fwd - s.fwd) > SPEED_STEP
+    local changed = not p or shot or p.equipment~=s.equipment or p.rig~=s.rig or p.frame~=s.frame or p.flags ~= s.flags or math.abs(p.fwd - s.fwd) > SPEED_STEP
         or math.abs(p.right - s.right) > SPEED_STEP or math.abs(p.up - s.up) > SPEED_STEP
         or math.abs(p.ladder - s.ladder) > .05
     if not changed and now - lastSentAt < KEEPALIVE then return end
     lastSent, lastSentAt = s, now
     net.send("anim", string.format("%.0f", s.fwd), string.format("%.0f", s.right), string.format("%.0f", s.up), s.flags,
-        string.format("%.3f", s.ladder),s.frame)
+        string.format("%.3f", s.ladder),s.frame,s.equipment,s.rig)
 end
 
 -- Receiving and playing.
@@ -170,6 +243,11 @@ function M.handle(msg)
     if not seq or seq<=animSeq then return true end
     animSeq=seq
     gestures,gestureAt=interact.parse(msg[8]),os.clock()
+    equipment=M.unpackEquipment(msg[9])
+    if equipment then equipment.rig=M.parseRig(msg[10]) end
+    if equipment and equipment.shot and gestureAt>=(M.nextShot or 0) then
+        M.pendingShot,M.nextShot=equipment.shot,gestureAt+.035
+    end
     if os.clock() - stampedAt < 1 then return true end
     want = {
         fwd = tonumber(msg[3]) or 0, right = tonumber(msg[4]) or 0, up = tonumber(msg[5]) or 0,
@@ -271,6 +349,45 @@ function M.bindDriver(puppet,a)
         log("driver layer: %s",tostring(err))
     end
 end
+local function writeEquipment(x)
+    if not equipment or not equipmentAddr or x:GetAddress()~=equipmentAddr or os.clock()-gestureAt>1.6 then return end
+    x.PoseType=equipment.pose
+    x.ADSAmount=equipment.ads
+    if gestures then x.Pitch=gestures.pitch end
+    if equipment.rig then
+        for k,v in pairs(equipment.rig) do x[k]=v end
+    end
+end
+local function afterEquipment(ctx)
+    if equipmentAddr then pcall(function() writeEquipment(ctx:get()) end) end
+end
+local function updateLayer(puppet,ai,enabled)
+    local desired=enabled and equipment and os.clock()-gestureAt<1.6 and graph(equipment.scanner) or nil
+    if desired~=M.layerName then
+        if equipmentClass then puppet.Mesh:UnlinkAnimClassLayers(equipmentClass) end
+        equipmentClass,equipmentAddr,M.layerName=nil,nil,desired
+        if desired then
+            local cls=StaticFindObject(desired)
+            if cls and cls:IsValid() then
+                puppet.Mesh:LinkAnimClassLayers(cls)
+                equipmentClass=cls
+            end
+        end
+    end
+    if equipmentClass then
+        local instance=ai:GetLinkedAnimLayerInstanceByClass(equipmentClass,true)
+        if instance and instance:IsValid() then
+            local changed=equipmentAddr~=instance:GetAddress()
+            equipmentAddr=instance:GetAddress()
+            local aiming=equipment.ads>=.5
+            if (changed or M.lastPose~=equipment.pose or M.aiming~=aiming) and os.clock()>=(M.poseLogAt or 0) then
+                M.lastPose,M.aiming,M.poseLogAt=equipment.pose,aiming,os.clock()+.2
+                log("equipment: remote pose %d ADS %.2f",equipment.pose,equipment.ads)
+            end
+            writeEquipment(instance)
+        end
+    end
+end
 local function writeOverride(ctx)
     if not (pawnAi and override) then return end
     pcall(function()
@@ -299,6 +416,7 @@ end
 local function hookPawn()
     if hooked then return end
     hooked = true
+    pcall(require("lifetime").hook,graph(false)..":BlueprintUpdateAnimation",afterEquipment,afterEquipment)
     local ok, err = pcall(require("lifetime").hook, ABP_UPDATE, writeOverride, writeOverride)
     if not ok then log("docka: kroken på animationsblueprinten gick inte: %s", tostring(err)) end
 end
@@ -387,6 +505,20 @@ function M.applyPawn(puppet, vel, delay, climbing)
     if not (ai and ai:IsValid()) then return end
     hookPawn()
     pawnAi,puppetRef=ai:GetAddress(),puppet
+    if equipment or equipmentClass then
+        local ok,err=pcall(updateLayer,puppet,ai,not vehicle and not climbing and not M.seated())
+        if not ok and not M.layerError then M.layerError=true log("equipment layer: %s",tostring(err)) end
+    end
+    if M.pendingShot then
+        local shot=M.pendingShot
+        M.pendingShot=nil
+        if os.clock()-gestureAt<.25 then
+            local ok,err=pcall(interact.fire,fx,puppet,shot)
+            if not ok and not M.fireErr then M.fireErr=true log("tracer error: %s",tostring(err)) end
+            if ok and fx.trace and not M.traced then M.traced=true log("equipment: remote tracer active") end
+        end
+    end
+    if fx.trace then pcall(interact.advance,fx) end
     if action and os.clock() - actionAt >= (delay or 0) then
         local m = montage(action)
         if m then
@@ -446,6 +578,8 @@ function M.effects(p)
 end
 
 function M.resetPawn()
+    if fx.trace then pcall(interact.stopTrace,fx) end
+    equipmentClass,equipmentAddr,M.layerName,equipment,M.pendingShot,M.nextShot=nil,nil,nil,nil,nil,nil
     interact.clear(fx)
     M.ladderSeen=nil
     ladderWorld,vehicle,layer,detached,climbAnim=nil,nil,nil,nil,nil

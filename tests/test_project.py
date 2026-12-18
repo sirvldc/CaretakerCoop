@@ -277,6 +277,18 @@ class Gameplay(unittest.TestCase):
     def test_swarm_death_confirmation_and_reuse(self):
         self.lua.execute((ROOT / "tests/swarm_sync.lua").read_text())
 
+    def test_mine(self):
+        self.lua.execute((ROOT / "tests/mine.lua").read_text())
+
+    def test_equipment(self):
+        self.lua.execute((ROOT / "tests/equipment.lua").read_text())
+
+    def test_checkpoints(self):
+        self.lua.execute((ROOT / "tests/checkpoint.lua").read_text())
+
+    def test_long_session_cleanup(self):
+        self.lua.execute((ROOT / "tests/retention.lua").read_text())
+
     def test_nearby_peer_drops(self):
         self.lua.execute("""
             local drops=require("drops")

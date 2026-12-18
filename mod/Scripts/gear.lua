@@ -121,6 +121,7 @@ function M.lampState(a,name)
 end
 local function weaponEntries(pawn, out)
     local inHand = false
+    M.activePath=nil
     local body = pawn.Mesh
     local kml = StaticFindObject(KML)
     local equipCls = StaticFindObject(EQUIP_CLASS)
@@ -142,7 +143,9 @@ local function weaponEntries(pawn, out)
             if not socket or (cable and not socket:lower():find("hand",1,true)) then return end
             local isEquip = equipCls and a:IsA(equipCls)
             if isEquip then weaponPaths[#weaponPaths + 1] = pathOf(a) end
-            if isEquip and socket:find("hand", 1, true) then inHand = true end
+            if isEquip and (a.bEquipped or socket:lower():find("hand",1,true)) then
+                inHand,M.activePath=true,pathOf(a)
+            end
             local st = body:GetSocketTransform(FName(socket), 0)
             for _, e in ipairs(a:K2_GetComponentsByClass(StaticFindObject(MESH_CLASS)) or {}) do
                 pcall(function()
@@ -272,6 +275,39 @@ local function addOne(puppet,entry)
     return pathOf(c)
 end
 
+-- Repeated equip/holster transitions can create hundreds of components.
+-- Reuse only the same mesh/materials on this actor and socket. Never keep
+-- UObject references between ticks or leave hidden meshes ticking.
+local parked={}
+local function park(entry,path)
+    if #parked>=12 then removeAdded(table.remove(parked,1).path) end
+    local ok=pcall(function()
+        local c=StaticFindObject(path)
+        if not alive.of(c) then return end
+        local tick=c:IsComponentTickEnabled()
+        c:SetVisibility(false,false)
+        c:SetComponentTickEnabled(false)
+        parked[#parked+1]={key=identity(entry),path=path,tick=tick,untilT=now()+8}
+    end)
+    if not ok then removeAdded(path) end
+end
+local function reuse(entry)
+    local k=identity(entry)
+    for i=#parked,1,-1 do
+        if parked[i].key==k then
+            local item=table.remove(parked,i)
+            local ok,done=pcall(function()
+                if not move(item.path,entry) then return false end
+                local c=StaticFindObject(item.path)
+                c:SetComponentTickEnabled(item.tick)
+                c:SetVisibility(true,false)
+                return true
+            end)
+            if ok and done then return item.path end
+            removeAdded(item.path)
+        end
+    end
+end
 function M.show()
     local puppet = puppetFn()
     if not (wanted and puppet and puppet:IsValid()) then return end
@@ -283,7 +319,10 @@ function M.show()
         end
     end
     nextRetry=now()+2
-    if shownFor ~= addr then added = {} end
+    if shownFor ~= addr then added,parked={},{} end
+    for i=#parked,1,-1 do
+        if now()>=parked[i].untilT then removeAdded(table.remove(parked,i).path) end
+    end
     shownFor, shownList = addr, wanted
     -- Only what changed is swapped: rebuilding everything each time flickered.
     local want = {}
@@ -310,11 +349,11 @@ function M.show()
         end
     end
     for entry, path in pairs(added) do
-        if not want[entry] then if path then removeAdded(path) end added[entry] = nil end
+        if not want[entry] then if path then park(entry,path) end added[entry] = nil end
     end
     for entry in pairs(want) do
         if not added[entry] then
-            local ok, res = pcall(addOne, puppet, entry)
+            local ok, res = pcall(function() return reuse(entry) or addOne(puppet,entry) end)
             if not ok then log("utrustning-fel: %s", tostring(res)) end
             added[entry] = (ok and res) or false
         end
@@ -334,6 +373,43 @@ function M.tick()
     end
 end
 
+-- Only the locally equipped weapon supplies a shot. A held button,
+-- empty magazine or cycling a tool never creates a remote projectile.
+function M.sampleEquipment(pawn)
+    local holster=pawn.WeaponHolsterComponent
+    local a
+    if alive.of(holster) then
+        if holster:HasActiveSlotActor() then a=holster:GetActiveSlotActor(false) end
+    elseif M.activePath then a=StaticFindObject(M.activePath) end
+    if not a or not a:IsValid() or a.bHidden or not a.bEquipped then
+        M.lastWeapon,M.rounds=nil,nil
+        return "-"
+    end
+    local item=a:GetEquipmentItem()
+    local pose=item and item:IsValid() and tonumber(item.PoseType) or nil
+    local ballistic=a:IsA(StaticFindObject("/Script/Voyage.VoyageWeaponBallistic"))
+    local rounds=ballistic and tonumber(a.CurrentAmmoCount) or nil
+    local addr=a:GetAddress()
+    local shot=M.lastWeapon==addr and rounds and M.rounds and rounds>=0
+        and M.rounds>rounds and M.rounds-rounds<=4
+    M.lastWeapon,M.rounds=addr,rounds
+    local ads=math.min(1,math.max(0,tonumber(a:GetInterpStateAmount(0)) or 0))
+    local model=a.EquipmentAnimationBlueprint
+    local scanner=model and model:IsValid() and model:GetFName():ToString()=="ABP_Equipment_ScanTool_C"
+    local data=string.format("%d,%.2f,%d",pose or (ballistic and 1 or 2),ads,scanner and 1 or 0)
+    if shot and not a:IsReloading() then
+        local v,dir={},{}
+        a:GetAim(v,dir)
+        local tr=pawn:GetTransform()
+        local lib=StaticFindObject(KML)
+        local localDir=lib:InverseTransformDirection(tr,dir)
+        local length=math.sqrt(localDir.X^2+localDir.Y^2+localDir.Z^2)
+        if length>.9 and length<1.1 then
+            data=data..string.format(",%.4f,%.4f,%.4f",localDir.X,localDir.Y,localDir.Z)
+        end
+    end
+    return data,shot
+end
 function M.weaponSocketPoint(puppet)
     for entry, path in pairs(added) do
         if path and entry:find("Socket_Electrical", 1, true) and entry:find("hand", 1, true) then
@@ -347,8 +423,13 @@ end
 
 function M.handle(msg)
     if msg[1] ~= "gear" then return false end
+    local seq=tonumber(msg[2])
+    if not seq or seq~=seq or seq<0 or seq>1e16 or seq<=(M.gearSeq or -1) then return true end
+    M.gearSeq=seq
     local raw=msg[3] or "-"
+    if raw==M.raw then return true end
     if #raw>16384 then return true end
+    M.raw=raw
     local entries={}
     for entry in raw:gmatch("[^;]+") do
         if #entries>=24 then break end
@@ -361,7 +442,10 @@ function M.handle(msg)
 end
 
 function M.reset()
+    M.raw,M.gearSeq=nil,nil
     M.observedAt,M.lastLight,M.light=nil,nil,false
+    parked={}
+    M.activePath,M.lastWeapon,M.rounds=nil,nil,nil
     wanted=nil
     lastPoll, lastSent, sent, shownFor, shownList, added = -100, -100, nil, nil, nil, {}
 end

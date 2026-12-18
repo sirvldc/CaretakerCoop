@@ -450,6 +450,93 @@ local function farFromEverything(loc)
     return true
 end
 
+-- Mine cores can also be dropped from a backpack. Require the nearby
+-- destruction of an actual sea mine and a fresh core, in either order.
+local seaCore="/Game/Data/Assets/Loot/Cardboard_Boxes/DA_SeamineCore.DA_SeamineCore"
+local seaEvents={}
+local reported={}
+local function reportBlast(at)
+    local t=now()
+    for i=#reported,1,-1 do
+        if t-reported[i].t>3 then table.remove(reported,i)
+        elseif dist(at,reported[i])<75 then return end
+    end
+    if #reported>=12 then return end
+    reported[#reported+1]={X=at.X,Y=at.Y,Z=at.Z,t=t}
+    net.send("gone","0","BP_SeaMine_C",f1(at.X),f1(at.Y),f1(at.Z),"minefx")
+    log("sea mine: reported destruction")
+end
+function M.mineEvidence(kind,p)
+    local t=now()
+    local best,distance=nil,600
+    for i=#seaEvents,1,-1 do
+        if t-seaEvents[i].t>2 then table.remove(seaEvents,i) end
+    end
+    for i,e in ipairs(seaEvents) do
+        if e.kind~=kind then
+            local d=dist(e,p)
+            if d<distance then best,distance=i,d end
+        end
+    end
+    if best then
+        local other=table.remove(seaEvents,best)
+        local at=kind=="mine" and p or other
+        reportBlast(at)
+        return
+    end
+    if #seaEvents>=32 then table.remove(seaEvents,1) end
+    seaEvents[#seaEvents+1]={kind=kind,t=t,X=p.X,Y=p.Y,Z=p.Z}
+end
+function M.mineDestroyed(actor)
+    local cls=actor:GetClass():GetFName():ToString()
+    if cls~="BP_SeaMine_C" then
+        if cls~="BP_DynamicMeshActor_C" then return end
+        local item=actor.CurrentVisualizeItem
+        if not (item and item:IsValid() and item:GetFName():ToString()=="DA_Item_SeaMine") then return end
+    end
+    M.mineEvidence("mine",actor:K2_GetActorLocation())
+end
+function M.mineLoot(path,loc)
+    if path==seaCore then M.mineEvidence("core",loc) end
+end
+local seenBlast={}
+function M.mineFX(m)
+    if m[3]~="0" or m[4]~="BP_SeaMine_C" or m[8]~="minefx" then return end
+    local x,y,z=tonumber(m[5]),tonumber(m[6]),tonumber(m[7])
+    if not (x and y and z and math.abs(x)<1e8 and math.abs(y)<1e8 and math.abs(z)<1e8) then return end
+    local t=now()
+    local loc={X=x,Y=y,Z=z}
+    local pc=localPC()
+    if not pc or not pc.Pawn or not pc.Pawn:IsValid() or dist(pc.Pawn:K2_GetActorLocation(),loc)>50000 then return end
+    for i=#seenBlast,1,-1 do
+        local b=seenBlast[i]
+        if t-b.t>3 then table.remove(seenBlast,i)
+        elseif dist(loc,b)<75 then return end
+    end
+    if #seenBlast>=12 then return end
+    seenBlast[#seenBlast+1]={t=t,X=x,Y=y,Z=z}
+    local function asset(path)
+        path=path.."."..path:match("[^/]+$")
+        local obj=StaticFindObject(path)
+        if not obj or not obj:IsValid() then obj=LoadAsset(path) end
+        if obj and obj:IsValid() then return obj end
+    end
+    local ok,fx=pcall(function()
+        local a=asset("/Game/VFX/Environment/Interactive/NS_Explosion_SeaMine")
+        if not a then return false end
+        local lib=StaticFindObject("/Script/Niagara.Default__NiagaraFunctionLibrary")
+        local c=lib:SpawnSystemAtLocation(pc.Pawn,a,loc,Rot(0,0,0),{X=1,Y=1,Z=1},true,true,0,false)
+        return c and c:IsValid()
+    end)
+    local sound,played=pcall(function()
+        local a=asset("/Game/Audio/SFX/Player/Pla_Weapons/Pla_Wpn_Grenade/MTS_Wep_Grenade_Seamine_Explode")
+        if not a then return false end
+        pc:ClientPlaySoundAtLocation(a,loc,1,1)
+        return true
+    end)
+    log("sea mine: visual=%s sound=%s",tostring(ok and fx),tostring(sound and played))
+end
+
 local function examine(entry)
     if entry.crafted then
         if now() - entry.crafted < CRAFT_WAIT then return "retry" end
@@ -553,6 +640,7 @@ local function examine(entry)
     if not okS then log("släpp: kunde inte läsa föremålets tillstånd: %s", tostring(hex)) hex, flags = "", "" end
     local okM, map = pcall(mapOf, actor)
     map = okM and map or ""
+    M.mineLoot(pathOf(item),loc)
     net.send("drop", id, pathOf(item), f1(loc.X), f1(loc.Y), f1(loc.Z), f1(RotP(r)), f1(r.Yaw), f1(r.Roll), countOf(actor, item),
         kind, bkey, rel and f1(rel.X) or "", rel and f1(rel.Y) or "", rel and f1(rel.Z) or "", hex, flags, map)
     -- A frozen drop is not streamed: the host's copy lands and the guest's follows.
@@ -650,6 +738,10 @@ local function pickUpInstead(ctx)
     if not (actor and actor:IsValid() and isDynamic(actor)) then return end
     local item = itemOf(actor)
     local name = item and item:GetFName():ToString() or "?"
+    if name=="DA_Item_SeaMine" or actor:GetClass():GetFName():ToString()=="BP_SeaMine_C" then
+        reportBlast(actor:K2_GetActorLocation())
+        return
+    end
     log("skrotas: %s (%s)", actor:GetFName():ToString(), name)
     if not item then return end
     local weapon = name:find("DA_Weapon_", 1, true) ~= nil
@@ -789,6 +881,7 @@ end
 
 -- A new world in the same game run; the hooks stay registered.
 function M.reset()
+    seaEvents,seenBlast,reported={},{},{}
     spawning=nil
     loaded, held = false, false
     worldSince, lastCrafting, lastMachineDrop = nil, -100, -100

@@ -1,5 +1,16 @@
 # Build and test record
 
+## 0.4.17 release checks
+
+One Windows Steam client on build 27464364 received a scripted LAN peer in a disposable co-op world. The following observations came from game objects or logs, without a second player.
+
+- The native grabber accepted the released end of a shared electrical lead. Both sockets linked again twice. A held cable used four visual segments. This did not test a sender-only lead, arbitrary mooring positions, or pickup by mouse.
+- The linked equipment graph retained rifle pose 1 and ADS 0.82. The tracer component became active. The script supplied the aim and shot messages. Normal player input and the complete tool set still need a paired test.
+- The forklift wheel rotation changed and the engine audio component reported playing. The paired mine effect messages produced one successful effect and sound request. Sound quality and exact animation appearance were not evaluated.
+- In a copy of the pre-combat world the native Archangel was awake and idle. An injected zero-health update stopped ticking and put the controller to sleep. It remained hidden with ranged, intent and special flags clear for more than 15 seconds. A mid-attack kill is unverified.
+- Four local Lua clients exercised a 100 m sail, concurrent final-stack withdrawals, construction and checkpoint transfer. A separate local abrupt host-loss test recovered the checkpoint and inventory and resumed traffic. The five-minute timer and F8 were tested with a simulated clock.
+- The 31-minute 0.4.16 guest capture ended normally. Eight completed local pause openings coincided with half-second stalls. No sustained decline in frame callback rate or out-of-memory crash was established. Stale removal records grew in a synthetic run. These changes bound stale records and briefly reuse identical equipment meshes. A longer paired test is needed.
+
 ## Reproduce the build
 
 Use Windows x64, a stable Rust toolchain with a working linker and Python 3.12 with Tcl/Tk. From the extracted source tree in PowerShell, run the following.

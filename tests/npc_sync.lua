@@ -105,6 +105,25 @@ bite(58,12)
 bite(58,12)
 bite(61,-100)
 assert(hits==2,"duplicate or invalid damage applied, or a distinct late bite dropped")
+-- A hidden Archangel used to keep firing until the next roster removal.
+actor.ticking=true
+actor.WantsToAttackRanged=true
+actor.AttackingRanged=true
+actor.WeaponAbilityActive=true
+function actor:ActivateRangedAbility(v) self.ranged=v end
+function actor:ActivateSpecialAbility(v) self.special=v end
+function actor.Controller:SetSleeping(v) self.bSleeping=v end
+function actor.Controller:SetAttackIntent(v) self.attack=v end
+function actor.Controller:SetCurrentTarget(v) self.target=v end
+actor.Controller.target=pawn
+npc.followHealth("id7",actor,0)
+assert(not actor.ticking and actor.bHidden and not actor.AttackingRanged and not actor.WeaponAbilityActive)
+assert(actor.special==false and actor.ranged==false and actor.Controller.bSleeping)
+assert(actor.Controller.attack==false and not actor.Controller.target)
+bite(62,12)
+assert(hits==2)
+npc.followHealth("id7",actor,25)
+assert(actor.ticking and not actor.bHidden and not actor.Controller.bSleeping)
 npc.rejoin(1)
 bite(1,12)
 assert(hits==3,"damage clock survived reconnect")

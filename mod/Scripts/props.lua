@@ -168,6 +168,7 @@ local DOOR_CLASS = "/Game/Blueprints/Modules/Utility/Door/BP_DoorBase.BP_DoorBas
 -- the scan below let it answer for that one (2026-11-15). Paired ids win.
 local aliased = {}          -- peer id -> our component
 function M.aliasLoose(id,pc)
+    M.retiredAlias[id]=nil
     aliased[id]=pc
     looseIds[looseName(pc:GetOwner())]=id
 end
@@ -280,6 +281,9 @@ local removedByPeer = {}
 -- Items dropped by one player get a different save id in each game; toPeer
 -- translates our id to theirs when sending, byId maps theirs to our component.
 local toPeer = {}
+-- Only explicit destruction queues an alias for removal. A stream-out
+-- or temporary invalid wrapper is not sufficient evidence on its own.
+M.retiredAlias={}
 local function wire(id)
     if toPeer[id] then return toPeer[id] end
     if ownNew[id] then return myTag() .. id end
@@ -320,6 +324,7 @@ function M.registerOwn(id, pc)
 end
 
 function M.alias(peerId, localId, pc)
+    M.retiredAlias[peerId]=nil
     toPeer[localId] = peerId
     aliased[peerId] = pc
     if localId ~= peerId then pairedLocal[localId] = true end
@@ -354,6 +359,7 @@ local function onEndPlay(ctx, reason)
     local actor = ctx:get()
     if onPlayerBody(actor) then return end
     if M.ignoreActor and M.ignoreActor(actor) then return end
+    if now()>=savingUntil then pcall(require("drops").mineDestroyed,actor) end
     local pc = actor:GetComponentByClass(StaticFindObject(PERSIST_CLASS))
     if not (pc and pc:IsValid()) then return end
     local id = idOf(pc)
@@ -373,6 +379,7 @@ local function onEndPlay(ctx, reason)
     -- The wire name is taken before the id is freed below: the other game knows
     -- this object by it ("h"/"g" for something made this session).
     local wireId = wire(id)
+    if aliased[wireId] then M.retiredAlias[wireId]={id=id,at=now()} end
     -- Our object with this id is gone, so the id belongs to the save again: both
     -- games hand out the same new save ids, and this tag kept the id ours for
     -- the rest of the session. A save object sharing the id stayed unreachable
@@ -2018,6 +2025,11 @@ end
 M.rememberCrate=rememberCrate
 
 local function handleGone(id, msg)
+    if msg and msg[8]=="minefx" then
+        -- A cosmetic packet must never remove an actor or grant loot.
+        require("drops").mineFX(msg)
+        return
+    end
     if not id then return end
     if msg and id=="0" and msg[8]=="history" then
         -- A late join can replay hundreds of markers. Use the bounded
@@ -2258,11 +2270,41 @@ function M.restorePallet(id,e)
     log("cargo: requested welded pallet %s",id)
 end
 
-function M.retryMoves()
-    local t=now()
+-- Keep the replay window, not a session-long history of every removed
+-- actor. Never expire stable ID mappings on a timer (streamed-out cargo).
+function M.pruneTransient(t)
+    if M.nextPrune and t<M.nextPrune then return end
+    M.nextPrune=t+5
+    for peer,r in pairs(M.retiredAlias) do
+        if t-r.at>=EARLY_SECONDS then
+            if not alive.of(aliased[peer]) then
+                aliased[peer]=nil
+                if toPeer[r.id]==peer then toPeer[r.id],pairedLocal[r.id]=nil,nil end
+                if not alive.of(byId[r.id]) then byId[r.id]=nil end
+            end
+            M.retiredAlias[peer]=nil
+        end
+    end
+    for id,stamp in pairs(goneAt) do
+        if t-stamp>=EARLY_SECONDS then goneAt[id]=nil end
+    end
+    for id,stamp in pairs(lastReweld) do
+        if t-stamp>=REWELD_GAP then lastReweld[id]=nil end
+    end
+    for addr,b in pairs(boundsCache) do
+        if t-b.at>=BOUNDS_SECONDS then boundsCache[addr]=nil end
+    end
     for id,entry in pairs(identLeft) do
         if entry.next and t-entry.next>30 then identLeft[id]=nil end
     end
+    for id in pairs(missing) do
+        if not early[id] then missing[id]=nil end
+    end
+end
+
+function M.retryMoves()
+    local t=now()
+    M.pruneTransient(t)
     for id,e in pairs(early) do
         if t-e.t>EARLY_SECONDS or M.removed(id) then early[id]=nil
         elseif e.ident and t>=e.retry then
@@ -2455,6 +2497,7 @@ function M.peerJoined()
     local n = 0
     for _ in pairs(ownNew) do n = n + 1 end
     for _ in pairs(toPeer) do n = n + 1 end
+    M.retiredAlias={}
     aliased, pairedLocal, ownNew, toPeer, removedByPeer = {}, {}, {}, {}, {}
     identLeft, identNone,beforeGrab = {}, {},{}
     remote, missing, early = {}, {}, {}
@@ -2466,6 +2509,7 @@ end
 -- must not carry over. A freed address with the same save id kept pointing at
 -- the old, invalid component, and old pairings sent our ids as the peer's.
 function M.reset()
+    M.nextPrune=nil
     M.cargoAt,M.absent={},{}
     catchups,waitingDeck={},{}
     flights,looseIds,markers,scan,nextScan,savingUntil,bodyKey={},{},{},nil,0,0,nil
@@ -2473,6 +2517,7 @@ function M.reset()
     hiddenOnBack, remote, missing, early = {}, {}, {}, {}
     M.sentDrops, M.claimedPaths = {}, {}
     persistComps, byId, indexed, lastScan = {}, {}, {}, -100
+    M.retiredAlias={}
     aliased, pairedLocal, ownNew, toPeer, removedByPeer = {}, {}, {}, {}, {}
     detached, boundsCache, watching, lastReweld, onBack, goneAt = {}, {}, {}, {}, {}, {}
     hiddenOutput, identLeft, identNone, removedZero,beforeGrab = {}, {}, {}, {},{}

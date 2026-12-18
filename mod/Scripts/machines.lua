@@ -133,25 +133,32 @@ local function inventoriesFor(fab)
         local okW, inner = pcall(function() return inv:Get() end)
         add((okW and inner) or inv)
     end
-    local complete = true
-    for _, field in ipairs({ "CurrentInventories", "CurrentVaults" }) do
-        -- One stale entry in one of these arrays threw "[push_weakobjectproperty]
-        -- Error:" and ForEach stopped right there (2026-12-06, both games). Every
-        -- inventory behind it was missing from the snapshot below, so what a
-        -- mirrored queue took out of them was never put back: materials vanished in
-        -- the game that only mirrored the job. Read the array element by element as
-        -- well; add() drops duplicates by address, so nothing is counted twice.
-        local okF = pcall(function() fab[field]:ForEach(function(_, e) addEntry(e) end) end)
-        if not okF then complete = false end
-        local n = 0
-        pcall(function() n = fab[field]:GetArrayNum() end)
-        for i = 1, n do
-            local okE, e = pcall(function() return fab[field][i] end)
-            if okE then addEntry(e) end
+    for _,field in ipairs({"CurrentInventories","CurrentVaults"}) do
+        -- UE4SS may throw while pushing an expired weak reference, even
+        -- before a ForEach callback starts. Isolate lookup AND dereference
+        -- per slot. Do not walk both arrays twice on every queue event.
+        local array=fab[field]
+        local ok,n=pcall(function() return array:GetArrayNum() end)
+        if ok and type(n)=="number" and n>=0 then
+            local lost={}
+            for i=1,n do
+                local good=pcall(function() addEntry(array[i]) end)
+                if not good then lost[#lost+1]=i end
+            end
+            if #lost>0 then
+                local t=now()
+                if not M.nextWarning or t>=M.nextWarning then
+                    M.nextWarning=t+10
+                    log("fabricator: unreadable %s slots %s of %d, scanned remaining inventories",
+                        field,table.concat(lost,","),n)
+                end
+            end
+        else
+            local read=pcall(function()
+                array:ForEach(function(_,e) pcall(addEntry,e) end)
+            end)
+            if not read then return nil end
         end
-    end
-    if not complete then
-        log("maskiner: en post i tillverkarens inventarielista gick inte att läsa, %d inventarier hittade", #list)
     end
     return list
 end
@@ -210,11 +217,12 @@ end
 local function mirrorQueue(id, path, count)
     local fab, owner = fabOf(id)
     if not fab then log("maskiner: tillverkaren %s finns inte här", tostring(id)) return end
-    setOwner(owner, "peer")
     local item = boxes.loadItem(path)
     if not item then log("maskiner: hittar inte %s", path) return end
     local list = inventoriesFor(fab)
+    if not list then log("fabricator: no inventory snapshot, skipped mirror") return end
     local before = snapshot(list)
+    setOwner(owner,"peer")
     local q0 = fab:GetQueueLength()
     applying = true
     local ok, err = pcall(function()
@@ -234,6 +242,7 @@ local function mirrorCancel(id, what, index)
     local fab = fabOf(id)
     if not fab then return end
     local list = inventoriesFor(fab)
+    if not list then log("fabricator: no inventory snapshot, skipped mirror") return end
     local before = snapshot(list)
     applying = true
     local ok, err = pcall(function()

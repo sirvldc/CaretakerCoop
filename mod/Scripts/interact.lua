@@ -152,6 +152,54 @@ function M.apply(ai,p,d)
         end
     end
 end
+-- Tracer is cosmetic. Trace locally to stop at the receiving world's
+-- first surface. Never spawn a projectile actor, consume ammo or deal damage.
+function M.stopTrace(fx)
+    local tr=fx.trace
+    fx.trace=nil
+    if tr and alive.of(tr.c) then
+        tr.c:Deactivate()
+        tr.c:K2_DestroyComponent(tr.c)
+    end
+end
+function M.advance(fx)
+    local tr=fx.trace
+    local dist=(os.clock()-tr.start)*64000
+    if not alive.of(tr.c) or dist>=tr.limit then M.stopTrace(fx) return end
+    tr.c:K2_SetWorldLocation(tr.point(dist),false,{},true)
+end
+function M.fire(fx,p,shot)
+    local lib=StaticFindObject(kml)
+    local v=lib:TransformDirection(p:GetTransform(),shot)
+    local h=p.Mesh:GetSocketLocation(FName("hand_r"))
+    local x,y,z=h.X,h.Y,h.Z
+    local dx,dy,dz=v.X,v.Y,v.Z
+    local function point(d) return {X=x+dx*d,Y=y+dy*d,Z=z+dz*d} end
+    local limit=16000
+    local hit,color={},{R=0,G=0,B=0,A=0}
+    local ksl=StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+    if ksl:LineTraceSingle(p,point(0),point(limit),0,false,{p},0,hit,true,color,color,0) then
+        limit=math.min(limit,math.sqrt(distance2(h,hit.ImpactPoint)))
+    end
+    M.stopTrace(fx)
+    if limit<5 then return end
+    local rot=lib:MakeRotFromX(v)
+    local niagara=StaticFindObject("/Script/Niagara.Default__NiagaraFunctionLibrary")
+    local function spawn(path,auto)
+        path="/Game/VFX/Weapons/"..path.."."..path:match("[^/]+$")
+        local asset=StaticFindObject(path)
+        if not alive.of(asset) and not M[path] then
+            M[path]=true
+            pcall(function() asset=LoadAsset(path) end)
+        end
+        if not alive.of(asset) then return end
+        return niagara:SpawnSystemAtLocation(p,asset,point(math.min(35,limit)),rot,
+            {X=1,Y=1,Z=1},auto,true,0,false)
+    end
+    spawn("Shared/NiagaraSystem/NS_Weapon_MuzzleFlash_Bolt_Trace",true)
+    local c=spawn("Bolt_Rifle/NS_Weapon_Projectile_Bolt_Rifle_Trace",false)
+    if alive.of(c) then fx.trace={c=c,point=point,limit=limit,start=os.clock()-math.min(35,limit)/64000} end
+end
 function M.clear(state)
     if state.addr then copies[state.addr]=nil end
     if alive.of(state.c) then pcall(function() state.c:Deactivate() state.c:K2_DestroyComponent(state.c) end) end

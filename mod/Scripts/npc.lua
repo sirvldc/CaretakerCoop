@@ -70,6 +70,46 @@ local function healthOf(a)
     return tonumber(h.Health)
 end
 
+-- Hiding a living native NPC does not end a ranged ability or its AI
+-- StateTree. Keep only scalar restore data. Never inflict a second death.
+local function silence(a,record)
+    if not record.quiet then
+        local ok,on=pcall(function() return a:IsActorTickEnabled() end)
+        record.quiet={tick=ok and on or false}
+    end
+    local q=record.quiet
+    pcall(function() a:SetActorTickEnabled(false) end)
+    local ai,weapon=false,false
+    pcall(function()
+        local c=a.Controller
+        if not c or not c:IsValid() then return end
+        c:SetActorTickEnabled(false)
+        pcall(function() c:StopMovement() end)
+        pcall(function() c:SetAttackIntent(false) end)
+        pcall(function() c:SetCurrentTarget(nil) end)
+        if q.sleep==nil then q.sleep=c.bSleeping==true end
+        c:SetSleeping(true)
+        ai=true
+    end)
+    pcall(function() a:ActivateSpecialAbility(false) end)
+    pcall(function() a:ActivateRangedAbility(false) weapon=true end)
+    for _,field in ipairs({"WantsToAttackRanged","AttackingRanged","AttackingMelee",
+        "SpecialAttackChargeActive","WeaponAbilityActive"}) do
+        pcall(function() if a[field]==true then a[field]=false end end)
+    end
+    if not q.reported then
+        q.reported=true
+        log("npc: combat suspended ai=%s ranged=%s",tostring(ai),tostring(weapon))
+    end
+end
+local function restore(a,record)
+    local q=record and record.quiet
+    if not q then return end
+    if q.tick then pcall(function() a:SetActorTickEnabled(true) end) end
+    if q.sleep==false then pcall(function() a.Controller:SetSleeping(false) end) end
+    record.quiet=nil
+end
+
 -- Active = ticking and possessed; the level also holds idle templates.
 local function scan()
     if now() - lastScan < SCAN_SECONDS then return end
@@ -90,7 +130,9 @@ local function scan()
                 active=a:IsActorTickEnabled() and a.Controller and a.Controller:IsValid()
             end
             if saved and hostList and hostList[saved.key] and not copies[saved.key] and
-                keyOf(a)==saved.key and (healthOf(a) or 0)>0 then
+                keyOf(a)==saved.key and (healthOf(a) or 0)>0 and
+                not (remote[saved.key] and (remote[saved.key].health or 1)<=0) then
+                restore(a,saved)
                 a:SetActorHiddenInGame(false)
                 a:SetActorEnableCollision(saved.collision)
                 a:SetActorTickEnabled(tamed[addr]~="shark")
@@ -440,7 +482,9 @@ local function hide(a, key)
     local dead=deadKeys[key]
     local collision=a:GetActorEnableCollision()
     if dead and dead.addr==addr and dead.collision then collision=true end
-    hidden[addr] = {key=key,path=pathOf(a),collision=collision}
+    hidden[addr] = {key=key,path=pathOf(a),collision=collision,
+        quiet=dead and dead.addr==addr and dead.quiet or nil}
+    silence(a,hidden[addr])
     pcall(function() if a.Controller and a.Controller:IsValid() then a.Controller:SetActorTickEnabled(false) end end)
     pcall(function() a:SetActorTickEnabled(false) end)
     pcall(function() a:SetActorEnableCollision(false) end)
@@ -628,7 +672,13 @@ end
 function M.followHealth(key,a,h)
     local dead=deadKeys[key]
     if h<=0 then
-        if dead and dead.addr==a:GetAddress() then return end
+        if dead and dead.addr==a:GetAddress() then
+            if dead.proxy and now()>=(dead.check or 0) then
+                dead.check=now()+1
+                silence(a,dead)
+            end
+            return
+        end
         local okH,mine=pcall(healthOf,a)
         -- A real ragdoll can follow the host mesh. A live or healthless
         -- stand-in must not remain an attackable, upright ghost or take
@@ -637,6 +687,8 @@ function M.followHealth(key,a,h)
         local state={addr=a:GetAddress(),proxy=proxy}
         if proxy then
             state.visible=not a.bHidden
+            silence(a,state)
+            state.check=now()+1
             state.collision=okH and mine and mine>0 and a:GetActorEnableCollision()
             a:SetActorEnableCollision(false)
             a:SetActorHiddenInGame(true)
@@ -648,6 +700,7 @@ function M.followHealth(key,a,h)
     if dead then
         deadKeys[key]=nil
         if dead.proxy and dead.addr==a:GetAddress() then
+            restore(a,dead)
             if dead.visible then a:SetActorHiddenInGame(false) end
             if dead.collision then a:SetActorEnableCollision(true) end
         end
@@ -911,6 +964,9 @@ function M.handle(msg)
         return true
     elseif kind == "npcbite" then
         if isHost then return true end
+        local key=msg[3]
+        if deadKeys[key] or (remote[key] and (remote[key].health or 1)<=0)
+            or (hostList and not hostList[key]) then return true end
         local dmg = net.sender==1 and M.newDamage(msg)
         if not dmg then return true end
         local from = { X = tonumber(msg[5]) or 0, Y = tonumber(msg[6]) or 0, Z = tonumber(msg[7]) or 0 }

@@ -74,3 +74,29 @@ cars.frame()
 assert(actor.l.Z==8,"legacy world coordinates")
 cars.reset()
 assert(actor.collision and actor.RootComponent.sim)
+
+local engine={IsValid=yes,started=0,stopped=0}
+function engine:IsPlaying() return self.started>self.stopped end
+function engine:Play() self.started=self.started+1 end
+function engine:Stop() self.stopped=self.stopped+1 end
+function engine:SetFloatParameter(_,v) self.throttle=v end
+actor.AudioEmitterEngine=engine
+local wheelNames="SM_Forklift_A_SM_Forklift_A_01_Wheel"
+for _,name in ipairs({"","1","2","3"}) do
+    actor[wheelNames..name]={IsValid=yes,K2_SetWorldLocationAndRotation=actor.Fork.K2_SetWorldLocationAndRotation}
+end
+cars.tick()
+local function drive(n,roll)
+    local rig="10000,0.65"..string.rep(",5,10,20,0,15,"..roll,4)
+    cars.handle({"veh",n,"v-4",3000,0,1000,0,0,0,"1",n*.1,"deck",0,0,20,0,0,0,50,0,30,0,0,0,0,0,28,rig})
+    cars.frame()
+end
+drive(20,170)
+assert(actor[wheelNames.."3"].r.Roll==170 and engine.started==1 and engine.throttle==.65)
+t=t+.1
+drive(21,-170)
+t=t+.05
+cars.frame()
+assert(math.abs(actor[wheelNames].r.Roll-180)<.01 and engine.started==1)
+cars.depart(3)
+assert(engine.stopped==1)

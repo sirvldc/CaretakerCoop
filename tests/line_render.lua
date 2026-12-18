@@ -144,3 +144,40 @@ power.outLines[key]={state="handB",a=fixed,b="-"}
 assert(power.trackLine(rope,key,fixed,dock))
 power.sendMoor(rope,key,fixed,dock)
 assert(#packets==1 and packets[1][3]=="moor")
+
+-- Bent particle geometry, reversed order, repeat updates and destruction.
+rope.Cable={GetCableParticleLocations=function(_,out)
+    out[0]=at(510) out[1]={X=260,Y=15,Z=-90} out[2]=at(10)
+end}
+local curve=power.curve(rope)
+assert(curve=="0,15,-90")
+assert(not power.readCurve("0,0,nan") and not power.readCurve("1,2"))
+assert(not power.readCurve(string.rep("1,2,3,",7).."0,0,0"))
+local r={curve=power.readCurve(curve),rope=true,state="handA"}
+gen.loose(r,owner,at(10),at(510))
+assert(r.span and r.segments[1].span and r.span.size>250)
+local before=count
+for i=1,1000 do r.curve=power.readCurve(curve) gen.loose(r,owner,at(i),at(i+500)) end
+assert(count==before)
+gen.clear(r)
+assert(count==destroyed)
+
+local grab={IsValid=yes,IsGrabbing=function()return false end}
+local pawn={GetComponentByClass=function()return grab end}
+power.init(net,noop,function()return {Pawn=pawn}end,now,{findById=noop,slotTag="g"})
+local sphere=point(0)
+function sphere:GetCollisionEnabled()return 0 end
+function sphere:SetCollisionEnabled(v)self.query=v end
+function sphere:K2_SetWorldLocation(v)self.tip=v end
+function sphere:GetAttachParent()end
+function sphere:IsGravityEnabled()return true end
+function sphere:SetEnableGravity(v) self.gravity=v end
+function sphere:SetSimulatePhysics(v) self.sim=v end
+local loose={SphereB=sphere,GetFullName=function()return "Cable /Game/Cable" end}
+local row={key="i9",state="ground",anchor=fixed,side="A"}
+assert(not power.groundTip(row,loose,fixed,dock,at(10),at(225)))
+assert(power.groundTip(row,loose,fixed,"-",at(10),at(225)))
+assert(sphere.query==3 and sphere.sim and not sphere.gravity and sphere.tip.X==225)
+power.outLines.i9={state="handB"}
+assert(not power.groundTip(row,loose,fixed,"-",at(10),at(100)))
+assert(sphere.tip.X==225)

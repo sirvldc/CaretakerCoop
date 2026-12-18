@@ -137,6 +137,8 @@ local function remove(c)
 end
 local function clear(r)
     if r.tail then clear(r.tail) r.tail=nil end
+    for _,part in ipairs(r.segments or {}) do clear(part) end
+    r.segments,r.lastPath,r.lastDraw=nil,nil,nil
     remove(r.plug)
     remove(r.span)
     r.span,r.host,r.style,r.plug=nil,nil,nil,nil
@@ -174,17 +176,57 @@ function G.render(r,owner,x,y,rope)
     r.span:SetVisibility(true,false)
     return d
 end
+-- Only the sender simulates the cable. The follower has no rope
+-- constraints against the boat and reuses a bounded pool of meshes.
+function G.path(r,owner,a,b,rope)
+    local shape=r.curve
+    if not shape then
+        if r.segments then clear(r) end
+        return G.render(r,owner,a,b,rope)
+    end
+    local t=os.clock()
+    if r.lastPath==shape and r.lastDraw and t-r.lastDraw<.033 and valid(r.span)
+        and valid(owner) and r.host==owner:GetAddress() then return r.length end
+    local n=#shape/3+1
+    local prev=a
+    local total=0
+    local axes=r.axes
+    for i=1,n do
+        local p=b
+        if i<n then
+            local x,y,z=shape[3*i-2],shape[3*i-1],shape[3*i]
+            local function coord(k,v)
+                if axes then v=x*axes[1][k]+y*axes[2][k]+z*axes[3][k] end
+                return a[k]+(b[k]-a[k])*i/n+v
+            end
+            p={X=coord("X",x),Y=coord("Y",y),Z=coord("Z",z)}
+        end
+        local part=r
+        if i>1 then
+            r.segments=r.segments or {}
+            part=r.segments[i-1] or {}
+            r.segments[i-1]=part
+        end
+        local d=G.render(part,owner,prev,p,rope)
+        if i==1 and not d then clear(r) return G.render(r,owner,a,b,rope) end
+        total=total+(d or 0)
+        prev=p
+    end
+    for i=#r.segments,n,-1 do clear(r.segments[i]) r.segments[i]=nil end
+    r.lastPath,r.lastDraw,r.length=shape,t,total
+    return total
+end
 function G.loose(r,owner,a,b)
     local held=r.state:match("^hand") and not r.weapon and not r.rope
     local tip
     if held and (a.X-b.X)^2+(a.Y-b.Y)^2+(a.Z-b.Z)^2>45^2 then
         local first=r.state=="handA"
         tip=first and a or b
-        local low={X=tip.X,Y=tip.Y,Z=tip.Z-23}
+        local low=r.curve and tip or {X=tip.X,Y=tip.Y,Z=tip.Z-23}
         if first then a=low else b=low end
     end
-    local d=G.render(r,owner,a,b,r.rope)
-    if d and tip then
+    local d=G.path(r,owner,a,b,r.rope)
+    if d and tip and not r.curve then
         r.tail=r.tail or {}
         G.render(r.tail,owner,tip,r.state=="handA" and a or b,false)
     elseif r.tail then clear(r.tail) r.tail=nil end
@@ -204,14 +246,14 @@ end
 function G.span(r,s,b,v,rope)
     r.startSocket,r.endSocket=s,b
     local first=not valid(r.span)
-    local d=G.render(r,s:GetOwner(),s:K2_GetComponentLocation(),b:K2_GetComponentLocation(),rope)
+    local d=G.path(r,s:GetOwner(),s:K2_GetComponentLocation(),b:K2_GetComponentLocation(),rope)
     if first and d then log("%s: replacement span %s length %.1f",rope and "mooring" or "generator",v,d) end
 end
 function G.follow(r,rope)
     if not r.span then return end
     local s,b=r.startSocket,r.endSocket
     if not valid(s) or not valid(b) then clear(r) return end
-    G.render(r,s:GetOwner(),s:K2_GetComponentLocation(),b:K2_GetComponentLocation(),rope)
+    G.path(r,s:GetOwner(),s:K2_GetComponentLocation(),b:K2_GetComponentLocation(),rope)
 end
 function G.frame()
     for _,r in pairs(rows) do if r.span then G.follow(r) end end

@@ -5,6 +5,7 @@ local net=require("bridge")
 local crew=require("crew")
 local log,host,slot,focus,started,nextSave,step,restart,quitting
 local now=os.clock
+local CHECKPOINT_INTERVAL=5*60
 local function pc() return U.GetPlayerController() end
 function RotP(r) return r and (r.pitch or r.Pitch) end
 function Rot(p,y,r) return {pitch=p,Pitch=p,Yaw=y,Roll=r} end
@@ -43,7 +44,13 @@ local function other()
 end
 local problems,counts={},{}
 local function run(name,fn,...)
+    local before=now()
     local ok,err=pcall(fn,...)
+    local elapsed=now()-before
+    if elapsed>=.03 and before>=(S.nextSlowLog or 0) then
+        S.nextSlowLog=before+2
+        log("slow callback %s %.0f ms",name,elapsed*1000)
+    end
     if not ok then
         local n=(problems[name] or 0)+1
         problems[name]=n
@@ -153,7 +160,7 @@ local function save()
             world.props.checkpoint()
             local ok=sub:RequestSaveGame("CC_Checkpoint")
             log("checkpoint request %s",tostring(ok))
-            if ok then nextSave=now()+60 return end
+            if ok then nextSave=now()+CHECKPOINT_INTERVAL return end
         end
     end
 end
@@ -216,6 +223,11 @@ function S.tick()
             end
         end
         log("tick %d, %d remote actors",step,count)
+        -- Read the Lua heap size without forcing a collection on the game thread.
+        if step%1000==0 then
+            local ok,kib=pcall(collectgarbage,"count")
+            if ok and type(kib)=="number" then log("Lua heap %.1f MiB",kib/1024) end
+        end
         local summary={}
         for k,v in pairs(counts) do summary[#summary+1]=k.."="..v end
         table.sort(summary)

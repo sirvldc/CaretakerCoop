@@ -264,14 +264,14 @@ function FName(n)return n end
 model.init(net,function()end,nil,function()return t end,function()return bot end)
 local function holding(n,bone)
     local e="K,/Game/Dismantler.Tool,"..bone..","..n..",2,3,4,5,6,1,1,1,-"
-    model.handle({"gear","1",e})
+    model.handle({"gear",tostring(n),e})
     model.show()
 end
 for n=1,20 do holding(n,"hand_r") end
 assert(created==1 and removed==0 and moved==20)
 holding(21,"back")
 assert(created==2 and removed==1 and moved==21)
-model.handle({"gear","1","-"})
+model.handle({"gear","22","-"})
 model.show()
 assert(removed==2)
 

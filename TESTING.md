@@ -1,5 +1,13 @@
 # Build and test record
 
+## 0.4.18 release checks
+
+- Replayed the fabricator's 229 standby/working disagreements through the Lua handlers and exercised a real switch-off. The Steam guest accepted a remote off and subsequent power-on. Its active queue could still settle to standby without retransmitting the change as a button press.
+- In the copied world, opening Escape on 0.4.17 reproduced a 515 ms gap between mod frame callbacks. The regular game-thread timer kept ticking. With immediate handoff the first four open/close cycles had a maximum logged interval of 45 ms. A later run with an unsuccessful cable experiment reached 197 ms. These timings measure the callback interval, not GPU frame presentation. The automated test checks handoff and prevents a duplicate update on resume.
+- Scripted LAN messages ran against one Steam guest. The native grab component accepted both ends of a player-created electrical cable on separate drops. The same actor was reused. On a second lead at the barge electrical socket, both the socket reference and the cable's fixed plug stayed linked after a native grab and release of the opposite end. The test did not find a compatible second socket on that barge. A separate Steam run on a shared electrical lead verified both socket links after two replug cycles. The same run exercised the ladder, mooring visual, eight duplicated drop messages, remote aim and tracer, forklift wheels and engine, and a deduplicated mine effect with sound. No mouse or second PC was involved.
+- Four local Lua clients exercised a 100 m sail, concurrent final-stack withdrawals, construction and fabricator activity. Process tests covered an interrupted connection, ordered replay, and unexpected host loss with checkpoint, backpack and message delivery after migration.
+- Recheck on two PCs with both players on 0.4.18. Drop a new wire on the deck, pick it up from the other PC, move it and exchange roles. Repeat with one end on a socket, then replug, disconnect and check inventory totals. Switch fabricator power during a craft and open Escape while the host sails. Long-session memory behavior remains unverified.
+
 ## 0.4.17 release checks
 
 One Windows Steam client on build 27464364 received a scripted LAN peer in a disposable co-op world. The following observations came from game objects or logs, without a second player.

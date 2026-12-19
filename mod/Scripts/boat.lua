@@ -1983,8 +1983,19 @@ local function trapStore()
 end
 
 local function onFrame(fromHook)
-    if fromHook then frameHookAt = now() elseif now() - frameHookAt < 0.5 then return end
     local t = now()
+    if fromHook then
+        frameHookAt=t
+    elseif t-frameHookAt<.5 then
+        -- Escape suspends the pawn hook, but not UE4SS's game-thread
+        -- timer. Hand over on the first paused interval, not 500 ms later.
+        if t-lastFrame<.012 then return end
+        local ok,paused=pcall(function()
+            return UEHelpers.GetGameplayStatics():IsGamePaused(localPC())
+        end)
+        if ok and not paused then return end
+        if not ok and t-frameHookAt<.05 then return end
+    end
     if t == lastFrame then return end
     local dt = t - lastFrame
     lastFrame = t

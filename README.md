@@ -1,20 +1,22 @@
-# CaretakerCoop 0.4.17
+# CaretakerCoop 0.4.18
 
-**Updating from 0.4.2 or newer?** Close Voyage and reopen the launcher on each PC. Confirm everyone sees **0.4.17** before hosting or joining.
+**Updating from 0.4.2 or newer?** Close Voyage and reopen the launcher on each PC. Confirm everyone sees **0.4.18** before hosting or joining.
 
-[**Download the Windows launcher**](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.17/CaretakerCoop-Windows-x64.exe) · [Release files and checksums](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.17) · [Report a bug](https://github.com/sirvldc/CaretakerCoop/issues)
+[**Download the Windows launcher**](https://github.com/sirvldc/CaretakerCoop/releases/download/v0.4.18/CaretakerCoop-Windows-x64.exe) · [Release files and checksums](https://github.com/sirvldc/CaretakerCoop/releases/tag/v0.4.18) · [Report a bug](https://github.com/sirvldc/CaretakerCoop/issues)
 
 Play with up to three friends online or on a trusted LAN. The launcher includes the Rust networking bridge, Lua mod and UE4SS. No Python, Rust or separate mod loader installation is required. This experimental Windows executable has no Authenticode certificate. Keep your security protections enabled and use a disposable world.
 
 **Experimental four-seat build for The Last Caretaker on Windows x64.** This unofficial mod targets Steam app 1783560, build 27464364, Unreal Engine 5.8. The launcher checks the Steam build before installation. Read [the test record](TESTING.md) before trusting a world to this build. A full multi-PC playthrough is still outstanding.
 
-## Changes in 0.4.17
+## Changes in 0.4.18
 
-All players need 0.4.17 for equipment poses, aim, tracer cues, forklift audio and wheel movement, simulated cable sample points and sea-mine effects. Cable previews use up to eight segments. Pickup needs a native loose connector in the receiving world. A preview by itself cannot be grabbed. The host still owns the rope constraint. The visual shot and explosion events do not apply damage.
+- A nearby dropped electrical or data lead can now become a grabbable cable even if the other player created it. This requires a matching release message. A preview alone cannot create a cable, and occupied sockets are left alone.
+- The fabricator sends power changes. Its queue controls the switch between standby and active operation locally. A rejected setting no longer gets sent back as a local edit.
+- Opening Escape hands off boat and player updates to the game-thread timer as soon as the world pauses. The game still owns the menu and the pause state.
 
-## Playing together on 0.4.17
+## Playing together on 0.4.18
 
-Use the official 0.4.17 build on every PC. Its public games appear separately from older versions and the standalone preview. If you tried the preview, open the official launcher to get updates again.
+Use the official 0.4.18 build on every PC. Its public games appear separately from older versions and the standalone preview. If you tried the preview, open the official launcher to get updates again.
 
 - Loose station data cables use a remote visual while one end is free. Reconnection checks both sockets. A failed request clears its preview. Removing a shared electrical or data lead no longer issues a second inventory grant from the observing PC.
 - Nearby dropped items use the originating spawn request when available, then the closest unclaimed match of the same type.
@@ -50,7 +52,7 @@ Reopen the launcher on every PC before joining. **Launchers from 0.4.2 through 0
 
 ## Automatic updates
 
-**Using 0.4.1 or earlier?** Download the 0.4.17 launcher above and run it once. Keep opening that EXE or the extracted portable launcher. Both official builds check this project's GitHub releases at startup, including prereleases with a signed update manifest. No GitHub login is needed. The version shown in the launcher is the version actually running.
+**Using 0.4.1 or earlier?** Download the 0.4.18 launcher above and run it once. Keep opening that EXE or the extracted portable launcher. Both official builds check this project's GitHub releases at startup, including prereleases with a signed update manifest. No GitHub login is needed. The version shown in the launcher is the version actually running.
 
 When an update is available, the launcher downloads it, verifies its signature and SHA-256 digest, runs a local self-test and opens the new version automatically. Active games and networking workers never start the updater. If the check or download fails, the launcher uses the last verified local copy or the original installation. Try again by reopening the launcher.
 

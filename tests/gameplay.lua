@@ -363,11 +363,26 @@ end
 local power=require("power")
 power.init(net,nothing,player,os.clock,props,nothing,false,nothing)
 assert(power.handle({"mstate","5","i22","2"}) and state==2)
-assert(power.handle({"mstates","6","i22=3"}) and state==3)
+assert(power.handle({"mstates","6","i22=3"}) and state==2) -- enum sentinel
+assert(power.handle({"mstates","7","i22=0"}) and state==0)
+local savedSetter=module.SetDesiredModuleState
+local writes=0
+module.SetDesiredModuleState=function(_,s) writes=writes+1 state=s end
+local crate=owner.GetClass
+owner.GetClass=function() return named("BP_Module_Fabricator_C") end
+assert(power.handle({"mstates","8","i22=1"}) and state==2)
+for i=1,229 do
+    state=i%2+1
+    assert(power.handle({"mstate",tostring(i+8),"i22",tostring(3-state)}))
+end
+assert(writes==1,"standby and running should not keep toggling the machine")
+assert(power.handle({"mstate","238","i22","0"}) and state==0 and writes==2)
+owner.GetClass=crate
+module.SetDesiredModuleState=savedSetter
 local originalClass=owner.GetClass
 owner.GetClass=function() return named("BP_Equipment_Headlight_C") end
-assert(power.handle({"mstate","7","i22","0"}) and state==3)
-assert(power.handle({"mstates","8","i22=1"}) and state==3)
+assert(power.handle({"mstate","239","i22","2"}) and state==0)
+assert(power.handle({"mstates","240","i22=1"}) and state==0)
 owner.GetClass=originalClass
 local build=require("build")
 build.init(net,nothing,os.clock,props,nothing,player)

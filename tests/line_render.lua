@@ -181,3 +181,39 @@ assert(sphere.query==3 and sphere.sim and not sphere.gravity and sphere.tip.X==2
 power.outLines.i9={state="handB"}
 assert(not power.groundTip(row,loose,fixed,"-",at(10),at(100)))
 assert(sphere.tip.X==225)
+
+
+-- Replay a host-created loose lead using the native spawn return value.
+local spawned,alias=0
+local saved={IsValid=yes,PersistentUniqueId=788}
+local copy={IsValid=yes,SphereA=sphere,SphereB=sphere,
+    GetComponentByClass=function()return saved end,GetFullName=loose.GetFullName,
+    GetClass=function()return {GetFName=function()return {ToString=function()return "BP_ModuleCable_Electric_C" end} end} end}
+function lib:SpawnRuntimeActorFromClass() spawned=spawned+1 return copy end
+pawn.IsValid=yes
+function pawn:GetWorld()return self end
+local findOld=StaticFindObject
+function StaticFindObject(p)
+    local found=findOld(p)
+    found.IsChildOf=yes
+    return found
+end
+package.loaded.UEHelpers={GetGameplayStatics=function()return {IsGamePaused=function()return false end}end}
+power.init(net,noop,function()return {Pawn=pawn}end,now,{alias=function(key,id)
+    assert(key=="h-123" and id=="788") alias=true end,findById=noop,slotTag="g"})
+local function actorAt(x)return {IsValid=yes,K2_GetActorLocation=function()return at(x) end}end
+local key="ih-123"
+local sample={key=key,state="ground",sender=1}
+local spec={class="/Game/Blueprints/Cables/BP_ModuleCable_Electric.BP_ModuleCable_Electric_C",a="-",b="-",max=0,len=220,count=2}
+power.leadClocks[1]={[key]={release=spec}}
+assert(not power.materialize(sample,at(100),at(300),actorAt(9000)))
+assert(power.materialize(sample,at(100),at(300),actorAt(222))==copy)
+assert(not power.materialize(sample,at(100),at(300),actorAt(222)))
+assert(alias and spawned==1 and copy.ItemsConsumed==2)
+assert(power.groundTip(sample,copy,"-","-",at(100),at(300)))
+assert(sample.ready and sample.ends[1].ready and sample.ends[2].ready)
+
+-- On the barge a replica may use its B plug for the sender's A socket.
+local swapped={key=key,state="ground",anchor=fixed,side="A"}
+assert(power.groundTip(swapped,copy,"-",fixed,at(210),at(10)))
+assert(sphere.tip.X==210 and swapped.tip.side=="SphereA")

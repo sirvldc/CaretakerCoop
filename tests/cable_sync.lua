@@ -329,3 +329,27 @@ queues.follow.hand={}
 power.depart(3)
 assert(not queues.limited.dock and not queues.deferred.dock,"departed player's pending rewire survived")
 assert(queues.deferred.other and not queues.looseInfo.hand and not queues.follow.hand)
+
+-- Only a matching release from the player who laid this electric lead
+-- can authorize creating a missing actor. A shape alone is insufficient.
+do
+    local path="/Game/Blueprints/Cables/BP_ModuleCable_Electric.BP_ModuleCable_Electric_C"
+    local m={"cable","100","ih-500",path,"-","-",0,220,"0","","","","2","released"}
+    local spec=assert(power.releaseSpec(m,1))
+    assert(spec.count==2 and spec.len==220 and not power.releaseSpec(m,2))
+    for _,change in ipairs({{14,""},{3,"i-500"},{4,"/Game/Other.BP_ModuleCable_Electric_C"},
+        {13,"-1"},{8,"1e999"},{5,"@jag#ElectricSocket"}}) do
+        local k,v=table.unpack(change)
+        local old=m[k]
+        m[k]=v
+        assert(not power.releaseSpec(m,1))
+        m[k]=old
+    end
+    m[5],m[6]="i22#Socket","i33#Battery"
+    assert(not power.releaseSpec(m,1))
+    assert(power.advanceLead(1,"ih-500",100,"topology"))
+    assert(not power.advanceLead(1,"ih-500",100,"topology"))
+    power.leadClocks[1]["ih-500"].release=spec
+    power.retireLead("ih-500",1)
+    assert(not power.leadClocks[1]["ih-500"].release)
+end

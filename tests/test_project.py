@@ -313,6 +313,33 @@ class Gameplay(unittest.TestCase):
     def test_deck_vehicle(self):
         self.lua.execute((ROOT / "tests/deck_motion.lua").read_text())
 
+    def test_pause_frame_handoff(self):
+        self.lua.execute("""
+            local t,paused,n=5,false,0
+            local timer,hook
+            package.loaded.lifetime={
+                loop=function(ms,f) assert(ms==16) timer=f end,
+                hook=function(_,f) hook=f end}
+            package.loaded.UEHelpers={GetGameplayStatics=function()
+                return {IsGamePaused=function()return paused end} end}
+            package.loaded.boat=nil
+            local b=require("boat")
+            b.init({},function()end,function()return {} end,function()return t end,true)
+            b.addFrame(function() n=n+1 end)
+            b.arm()
+            hook()
+            t=t+.017 timer()
+            assert(n==1)
+            paused=true
+            timer()
+            assert(n==2,"timer waited for half-second watchdog")
+            for i=1,20 do t=t+.02 timer() end
+            assert(n==22)
+            paused=false
+            t=t+.015 hook() timer()
+            assert(n==23,"duplicate update after closing Escape")
+        """)
+
     def test_cable_transitions(self):
         self.lua.execute((ROOT / "tests/cable_sync.lua").read_text())
 
